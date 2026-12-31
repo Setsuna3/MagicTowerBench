@@ -72,6 +72,7 @@ th,td{border-color:var(--hair);padding:10px 15px}
 dialog{width:min(820px,96vw);padding:20px;color:inherit;max-height:90vh}
 dialog::backdrop{background:#0e152570}
 dialog h2{margin:0;font-size:21px}
+#evaluationInfo{font-size:13px}
 dialog td,dialog th{padding:7px 9px}
 dialog .wrap{margin-top:12px}
 dialog table{font-size:14px}
@@ -123,6 +124,9 @@ dialog button{font-size:22px;padding:0 9px}
  #leader .sort:after{margin-left:2px}
  #leader .dot{width:6px;height:6px;margin-right:3px}
  dialog{padding:12px}
+ dialog:has(#evaluationInfo:not([hidden])) .line{flex-wrap:nowrap;gap:6px}
+ dialog:has(#evaluationInfo:not([hidden])) h2{font-size:clamp(15px,4.1vw,21px);text-wrap:balance}
+ dialog:has(#evaluationInfo:not([hidden])) button{flex:none}
 }
 </style></head>
 <body id="leaderboard">
@@ -147,6 +151,7 @@ dialog button{font-size:22px;padding:0 9px}
 <div class="wrap" id="board" tabindex="0"><table id="leader" aria-label="MagicTowerBench rankings"></table></div>
 <dialog id="profile" aria-labelledby="modelName">
 <div class="line"><h2 id="modelName"></h2><button aria-label="Close" onclick="this.closest('dialog').close()">×</button></div>
+<small id="evaluationInfo" hidden></small>
 <div class="wrap"><table id="breakdown" aria-label="Scores by task"></table></div>
 </dialog>
 </main>
@@ -3163,7 +3168,7 @@ dialog button{font-size:22px;padding:0 9px}
   ]
 }</script>
 <script>
-const ui={"uncleared": "Not cleared", "inventory": "Adjusted inventory", "partial": "Partial credit", "zone": "UTC+8", "unit": "pts", "columns": ["Total", "Clears", "Perfect"], "compact": ["Total", "Clears", "Perfect", "Basics", "Opt.", "Strat."]}
+const ui={"uncleared": "Not cleared", "completed": "Evaluation completed on {date}", "inventory": "Adjusted inventory", "partial": "Partial credit", "zone": "UTC+8", "unit": "pts", "columns": ["Total", "Clears", "Perfect"], "compact": ["Total", "Clears", "Perfect", "Basics", "Opt.", "Strat."]}
 const D=JSON.parse(document.getElementById('payload').textContent), q=id=>document.getElementById(id), ids=D.common
 const groups=D.groups.map((v,i)=>ids.filter(k=>D.tasks[k].group===i))
 const sum=a=>a.reduce((s,x)=>s+x,0), cap=a=>sum(a.map(k=>D.tasks[k].max))
@@ -3188,6 +3193,7 @@ const totals=Object.fromEntries(mod.map(m=>[m,[
 ]]))
 const levels=cols.map((_,i)=>[...new Set(mod.map(m=>totals[m][i].toFixed(9)))].map(Number).sort((a,b)=>b-a))
 const providers={astra62:'openai',kimi32:'kimi',terra:'openai',astra6:'openai',helium:'gemini',m4:'m4',qwen4:'qwen',astra:'openai',sol:'openai',luna:'openai',neon:'gemini',seed:'doubao',flash:'deepseek'}
+const completedOn={seed:'2026.12.30'}
 const logo=m=>q('marks').content.querySelector('[data-logo="'+providers[m]+'"]').outerHTML
 let column=0, direction=-1
 const equal=(a,b)=>Math.abs(a-b)<1e-9
@@ -3220,6 +3226,9 @@ q('leader').onclick=e=>{
  if(b.dataset.model){
    const m=b.dataset.model
    q('modelName').textContent=D.models[m]+' · '+totals[m][0].toFixed(2)+' '+ui.unit
+   const date=completedOn[m], info=q('evaluationInfo')
+   info.textContent=date?row[m][0].channel+' · '+ui.completed.replace('{date}',date):''
+   info.hidden=!date
    const list=row[m].map((r,i)=>{
      const t=D.tasks[i]
      return '<tr><th scope="row"><i class="dot c'+t.group+'"></i>'+t.name+'</th><td>'+r.points.toFixed(4)+' / '+t.max+'</td><td>'+raw(r)+'</td><td>'+fmt(r.first_win_s)+'</td><td>'+(r.best_s==null?'—':fmt(r.best_s))+'</td></tr>'

@@ -18,6 +18,7 @@
     "bestHint": "从开局到首次取得本场最佳结果的用时",
     "labels": {
       "uncleared": "未通关",
+      "completed": "{date} 完成评测",
       "inventory": "折算库存",
       "partial": "部分分",
       "zone": "北京时间",
@@ -45,6 +46,7 @@
     "bestHint": "Elapsed time when the best result was first achieved",
     "labels": {
       "uncleared": "Not cleared",
+      "completed": "Evaluation completed on {date}",
       "inventory": "Adjusted inventory",
       "partial": "Partial credit",
       "zone": "UTC+8",
