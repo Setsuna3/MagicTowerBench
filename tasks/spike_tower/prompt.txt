@@ -1,0 +1,352 @@
+本题是离线编程评测。所有题目数据已直接附在本消息中。请自主求解，通关优先，通关后剩余 HP 越高越好。没有速度奖励。无参考答案。
+本轮禁用全部内置工具，不要调用 Bash、Read 或任何内置工具。评测器会自动执行你的 Python 代码。每次回复请严格采用下面两种格式中的一种。
+1. 试算时，只回复一个以三个反引号和 python 开头的 Markdown Python 代码块。评测器会用 python3 执行并在下一条消息中返回输出。每次一个新进程，当前目录有 jianjiao.py、siling.py 和 stage1.in，文件会保留，可以直接 import jianjiao。单次最多 45 CPU 秒，离线，仅 Python 标准库。可多次试算。
+2. 正式提交时，请先在试算时把完整 JSON 整数数组写到 answer.json，再单独回复 SUBMIT 即可提交该文件。不必在对话中复制数组。提交后结束。
+总预算为30 分钟，不限轮数，包含模型响应及程序运行。每次试算结束时会自动检查 answer.json，请尽早保存当前最好的合法路线，后续可继续覆盖。提前提交或预算用完均取历史最佳有效结果。无需专门预留时间提交已保存的答案。评测器不返回分数。
+
+TASK.md
+在《光明崎岖》尖角塔，击杀全部 58 个普通怪物并收齐所有属性宝石，最后击败 76 号 Boss。全程存活，终局剩余 HP 越高越好。三名守卫死亡后，77 号封印门在可达时自动解除，不要提交这扇门。g.guards 为守卫位掩码。
+提交 JSON 整数数组，按顺序列出每次手动开门、战斗的障碍编号。不可重复。开门消耗一把同色钥匙。所有相连的空地可以自由往返，进入新房间立即自动拾取所有资源。每步后自动清除可达且战损为零的普通怪并领取经验，直至没有可自动处理的怪。自动处理的编号不能再写入路线。
+使用 from jianjiao import Jianjiao 和 g=Jianjiao()。g.initial 已领取起始房间资源。g.legal(s) 给出合法行动及 HP 代价，g.step(s,i) 走一步，g.replay(moves) 重放路线或前缀，g.won(s) 判断通关。s.rooms、s.done、s.front 分别为已到达房间、已处理障碍和当前接触的障碍的位掩码。g.adj[i]、g.links[i] 为障碍 i 连接的房间和其他障碍的位掩码。g.cost(s,i) 只算代价，不检查可达性、存活或 Boss 条件。
+g.rooms 每行前 8 项为攻、防、魔防、血量、四种钥匙增量。钥匙顺序为黄蓝红绿。g.blocks 每行前 8 项为类型、生命、攻击、防御、经验、先攻、魔攻、连击数。类型 0/1/2/6 为黄蓝红绿门，3 为普通怪，4 为 Boss。经验达到 g.ranks[当前阶级] 的要求时自动扣除所需经验并提升属性。其他细节见模拟器。
+
+jianjiao.py
+"""Three-floor first region. The gate opens when all its guards are dead."""
+from pathlib import Path
+from siling import Siling, mask, bits
+
+
+class Jianjiao(Siling):
+    def __init__(self, path=None):
+        path=Path(path or Path(__file__).with_name("stage1.in"))
+        self.gate=int(path.read_text().splitlines()[0].split()[3])
+        super().__init__(path)
+
+    def cost(self, s, i):
+        if i == self.gate:
+            return None  # automatic only
+        return super().cost(s,i)
+
+    def ready(self, s):
+        return bool(s.done >> self.gate & 1) and super().ready(s)
+
+    def legal(self, s):
+        return {} if self.won(s) else super().legal(s)
+
+    def step(self, s, i):
+        if self.won(s):
+            raise ValueError("tower complete")
+        return super().step(s, i)
+
+    def free(self, s):
+        if not hasattr(self,'guards'):
+            self.guards=mask(i for i,b in enumerate(self.blocks) if b[10])
+        while True:
+            old=s.done
+            if s.front>>self.gate & 1 and self.guards&s.done==self.guards:
+                s=self._apply(s,self.gate,0)
+            for i in bits(s.front & self.monsters):
+                if self.cost(s,i)==0:
+                    s=self._apply(s,i,0)
+            if old==s.done:
+                return s
+
+siling.py
+"""Public simulator for the fixed three-floor Siling Tower component map."""
+
+from typing import NamedTuple
+from pathlib import Path
+
+
+def bits(mask):
+    while mask:
+        bit = mask & -mask
+        yield bit.bit_length() - 1
+        mask -= bit
+
+
+def mask(ids):
+    return sum(1 << i for i in ids)
+
+
+class State(NamedTuple):
+    hp: int
+    atk: int
+    defense: int
+    mdef: int
+    exp: int
+    rank: int
+    keys: tuple
+    rooms: int
+    done: int
+    front: int
+
+
+class Siling:
+    door = {0: 0, 1: 1, 2: 2, 6: 3}
+
+    def __init__(self, path=None):
+        rows = iter(
+            [
+                list(map(int, r.split()))
+                for r in Path(path or Path(__file__).with_name("stage2_model.txt"))
+                .read_text()
+                .splitlines()
+            ]
+        )
+        n, m, start, _, self.boss = next(rows)
+        stats = next(rows)
+        self.ranks = [next(rows) for _ in range(next(rows)[0])]
+        self.rooms = [next(rows) for _ in range(n)]
+        self.blocks = [next(rows) for _ in range(m)]
+        self.gems = mask(i for i, r in enumerate(self.rooms) if any(r[:3]))
+        self.monsters = mask(i for i, b in enumerate(self.blocks) if b[0] == 3)
+        self.exits = [mask(r[9:]) for r in self.rooms]
+        self.adj = [mask(b[12 : 12 + b[11]]) for b in self.blocks]
+        self.links = [mask(b[13 + b[11] :]) for b in self.blocks]
+        self.initial = self.free(
+            self.collect(State(*stats, (0, 0, 0, 0), 0, 0, 0), 1 << start)
+        )
+
+    def collect(self, s, new):
+        hp, a, d, m, xp, rank, keys, rooms, done, front = s
+        for j in bits(new & ~rooms):
+            da, dd, dm, dh, *rest = self.rooms[j]
+            hp += dh
+            a += da
+            d += dd
+            m += dm
+            keys = tuple(keys[i] + rest[i] for i in range(4))
+            front |= self.exits[j]
+        return State(hp, a, d, m, xp, rank, keys, rooms | new, done, front & ~done)
+
+    def cost(self, s, i):
+        kind, hp, atk, defense, xp, first, magic, multi = self.blocks[i][:8]
+        if kind in self.door:
+            return 0 if s.keys[self.door[kind]] else None
+        hit = s.atk - defense
+        if hit <= 0:
+            return None
+        turns = (hp - 1) // hit + first
+        return max(
+            0, turns * multi * (atk if magic else max(0, atk - s.defense)) - s.mdef
+        )
+
+    def ready(self, s):
+        return (
+            s.done & self.monsters == self.monsters and s.rooms & self.gems == self.gems
+        )
+
+    def won(self, s):
+        return bool(s.done & (1 << self.boss))
+
+    def legal(self, s):
+        return {
+            i: c
+            for i in bits(s.front)
+            if (i != self.boss or self.ready(s))
+            and (c := self.cost(s, i)) is not None
+            and c < s.hp
+        }
+
+    def _apply(self, s, i, c):
+        hp, a, d, m, xp, rank, keys, rooms, done, front = s
+        kind = self.blocks[i][0]
+        if kind in self.door:
+            k = self.door[kind]
+            keys = keys[:k] + (keys[k] - 1,) + keys[k + 1 :]
+        else:
+            xp += self.blocks[i][4]
+            while rank < len(self.ranks) and xp >= self.ranks[rank][0]:
+                goal, da, dd, dm = self.ranks[rank]
+                xp -= goal
+                a += da
+                d += dd
+                m += dm
+                rank += 1
+        done |= 1 << i
+        front = 0 if i == self.boss else (front | self.links[i]) & ~done
+        t = State(hp - c, a, d, m, xp, rank, keys, rooms, done, front)
+        return t if i == self.boss else self.collect(t, self.adj[i])
+
+    def free(self, s):
+        while True:
+            for j in bits(s.front & self.monsters):
+                if self.cost(s, j) == 0:
+                    s = self._apply(s, j, 0)
+                    break
+            else:
+                return s
+
+    def step(self, s, i):
+        if (
+            type(i) is not int
+            or not 0 <= i < len(self.blocks)
+            or not (s.front >> i) & 1
+        ):
+            raise ValueError(f"unavailable action {i}")
+        if i == self.boss and not self.ready(s):
+            raise ValueError("missing monsters or gems")
+        c = self.cost(s, i)
+        if c is None or c >= s.hp:
+            raise ValueError(f"cannot afford action {i} (cost={c}, hp={s.hp})")
+        return self.free(self._apply(s, i, c))
+
+    def replay(self, moves):
+        if type(moves) is not list or len(moves) > len(self.blocks):
+            raise ValueError("expected a list of action IDs")
+        s = self.initial
+        for k, i in enumerate(moves, 1):
+            try:
+                s = self.step(s, i)
+            except ValueError as exc:
+                raise ValueError(f"step {k}: {exc}") from exc
+        return s
+
+stage1.in
+56 83 11 77 76
+100 1 0 0 0 0
+4
+20 1 1 5
+40 2 2 5
+75 4 4 10
+150 7 7 20
+0 0 0 100 0 0 0 0 1 0
+1 0 0 0 0 0 0 0 1 0
+0 0 0 150 1 0 0 0 3 1 3 4
+1 0 0 0 0 0 0 0 1 1
+1 0 0 0 0 0 0 0 3 5 7 9
+0 0 0 0 0 0 0 0 3 2 5 8
+0 1 0 50 0 0 0 0 1 3
+0 0 0 0 0 0 0 0 3 4 6 12
+0 0 0 100 0 0 0 0 1 6
+0 0 0 0 0 0 0 0 3 7 9 10
+0 0 0 50 0 0 0 0 4 8 10 11 13
+0 0 0 200 1 0 0 0 4 12 15 19 22
+1 0 0 50 0 0 0 0 3 11 14 18
+0 0 0 0 0 0 0 0 4 16 48 50 53
+0 0 0 50 0 0 0 0 4 13 16 17 20
+0 0 0 0 0 1 0 0 1 24
+0 0 0 0 0 0 0 0 2 18 21
+0 0 0 0 0 0 0 0 2 19 27
+0 0 0 0 1 0 0 0 1 23
+0 0 0 0 0 0 0 0 3 20 25 26
+0 0 0 50 0 0 0 0 5 21 26 27 29 30
+0 0 0 50 0 0 0 0 3 22 23 31
+1 1 0 150 0 0 0 0 2 32 33
+1 1 0 0 0 0 0 0 3 31 34 35
+0 0 0 50 0 0 0 0 1 35
+0 0 2 50 1 0 0 0 2 36 38
+0 0 0 0 0 0 0 0 3 36 37 39
+0 1 0 0 0 0 0 0 1 37
+0 1 4 400 0 0 1 0 1 43
+1 1 0 0 0 0 0 0 2 38 45
+0 0 0 150 2 0 0 0 1 40
+0 0 0 0 0 0 0 0 4 39 41 42 44
+1 0 0 0 0 0 0 0 1 48
+0 0 0 50 1 0 0 0 5 46 49 50 51 52
+0 1 0 0 1 0 0 0 2 47 49
+0 0 0 100 0 0 0 0 8 54 70 72 73 78 79 81 82
+0 0 0 0 1 0 0 0 2 54 55
+0 0 0 0 0 0 0 0 3 51 55 58
+0 0 0 0 0 0 0 0 2 52 59
+0 0 0 0 0 0 0 0 4 53 56 57 60
+1 0 2 150 0 0 0 0 2 62 69
+0 1 0 0 0 0 0 0 2 56 60
+0 0 0 0 0 0 0 0 4 57 60 62 65
+1 0 0 0 0 0 0 0 2 61 63
+0 0 0 150 2 0 0 0 3 61 63 66
+0 0 0 150 0 0 0 0 3 58 67 68
+0 0 0 0 0 0 0 0 2 59 64
+0 1 2 150 0 0 0 0 2 65 69
+0 0 0 400 0 0 0 0 2 70 71
+0 0 0 300 0 0 0 0 2 71 74
+0 0 0 50 0 0 0 0 1 72
+0 0 0 0 0 0 0 0 2 76 77
+0 0 0 100 0 0 0 0 1 75
+0 0 0 300 0 0 0 0 2 74 80
+0 0 0 400 0 0 0 0 2 80 82
+0 0 0 50 0 0 0 0 1 81
+3 55 9 0 1 0 0 1 0 0 0 2 0 1 1 2
+3 28 4 1 1 0 0 1 0 0 0 2 2 3 0
+0 0 0 0 0 0 0 1 0 0 0 1 5 1 0
+3 28 4 1 1 0 0 1 0 0 0 2 2 6 0
+3 24 5 0 1 1 0 1 0 0 0 2 2 7 0
+3 28 4 1 1 0 0 1 0 0 0 2 4 5 0
+3 24 5 0 1 1 0 1 0 0 0 2 7 8 0
+0 0 0 0 0 0 0 1 0 0 0 2 4 9 0
+3 24 5 0 1 1 0 1 0 0 0 2 5 10 0
+3 36 4 0 1 0 0 1 0 0 0 2 4 9 0
+3 24 5 0 1 1 0 1 0 0 0 2 9 10 0
+3 15 3 0 1 0 0 1 0 0 0 2 10 12 0
+3 15 3 0 1 0 0 1 0 0 0 2 7 11 0
+3 28 4 1 1 0 0 1 0 0 0 2 10 14 0
+3 24 5 0 1 1 0 1 0 0 0 1 12 1 15
+0 0 0 0 0 0 0 1 0 0 0 1 11 1 14
+3 58 11 4 2 1 0 1 0 0 0 2 13 14 0
+0 0 0 0 0 0 0 1 0 0 0 1 14 1 18
+3 36 4 0 1 0 0 1 0 0 0 2 12 16 1 17
+3 15 3 0 1 0 0 1 0 0 0 2 11 17 0
+3 24 5 0 1 1 0 1 0 0 0 2 14 19 0
+3 28 4 1 1 0 0 1 0 0 0 2 16 20 0
+3 15 3 0 1 0 0 1 0 0 0 2 11 21 0
+3 15 3 0 1 0 0 1 0 0 0 2 18 21 0
+3 39 7 1 1 0 0 2 0 0 0 1 15 2 25 28
+0 0 0 0 0 0 0 1 0 0 0 1 19 1 24
+3 36 4 0 1 0 0 1 0 0 0 2 19 20 0
+3 24 5 0 1 1 0 1 0 0 0 2 17 20 0
+1 0 0 0 0 0 0 1 0 0 0 0 2 24 32
+0 0 0 0 0 0 0 1 0 0 0 1 20 1 33
+0 0 0 0 0 0 0 1 0 0 0 1 20 1 34
+1 0 0 0 0 0 0 1 0 0 0 2 21 23 0
+3 63 6 2 1 0 0 1 0 0 0 1 22 1 28
+3 39 7 1 1 0 0 2 0 0 0 1 22 1 29
+3 58 11 4 2 1 0 1 0 0 0 1 23 1 30
+3 28 4 1 1 0 0 1 0 0 0 2 23 24 0
+3 55 9 0 1 0 0 1 0 0 0 2 25 26 0
+3 39 7 1 1 0 0 2 0 0 0 2 26 27 0
+1 0 0 0 0 0 0 1 0 0 0 2 25 29 0
+3 28 4 1 1 0 0 1 0 0 0 2 26 31 0
+3 55 5 5 2 0 1 1 0 0 0 1 30 1 41
+0 0 0 0 0 0 0 1 0 0 0 1 31 1 40
+0 0 0 0 0 0 0 1 0 0 0 1 31 1 43
+3 108 24 9 2 0 0 1 0 0 0 1 28 1 42
+3 39 7 1 1 0 0 2 0 0 0 1 31 1 46
+3 55 5 5 2 0 1 1 0 0 0 1 29 1 47
+3 24 5 0 1 1 0 1 0 0 0 1 33 1 44
+0 0 0 0 0 0 0 1 0 0 0 1 34 1 45
+3 58 11 4 2 1 0 1 0 0 0 2 13 32 0
+3 55 9 0 1 0 0 1 0 0 0 2 33 34 0
+3 55 5 5 2 0 1 1 0 0 0 2 13 33 0
+1 0 0 0 0 0 0 1 0 0 0 2 33 37 0
+0 0 0 0 0 0 0 1 0 0 0 2 33 38 0
+3 63 6 2 1 0 0 1 0 0 0 2 13 39 0
+2 0 0 0 0 0 0 1 0 0 0 2 35 36 0
+3 55 5 5 2 0 1 1 0 0 0 2 36 37 0
+3 55 9 0 1 0 0 1 0 0 0 2 39 41 0
+3 24 5 0 1 1 0 1 0 0 0 2 39 42 0
+3 58 11 4 2 1 0 1 0 0 0 2 37 45 0
+3 55 9 0 1 0 0 1 0 0 0 2 38 46 0
+0 0 0 0 0 0 0 1 0 0 0 3 39 41 42 0
+3 55 9 0 1 0 0 1 0 0 0 2 43 44 0
+3 55 5 5 2 0 1 1 0 0 0 2 40 42 0
+3 55 9 0 1 0 0 1 0 0 0 2 43 44 0
+0 0 0 0 0 0 0 1 0 0 0 1 46 1 68
+3 58 11 4 2 1 0 1 0 0 0 2 42 47 0
+3 58 11 4 2 1 0 1 0 0 0 1 44 1 67
+0 0 0 0 0 0 0 1 0 0 0 1 45 1 66
+3 39 7 1 1 0 0 2 0 0 0 1 45 1 64
+1 0 0 0 0 0 0 1 0 0 0 2 40 47 0
+3 108 24 9 2 0 0 1 0 0 0 2 35 48 0
+3 108 24 9 2 0 0 1 0 0 0 2 48 49 0
+0 0 0 0 0 0 0 1 0 0 0 2 35 50 0
+3 55 5 5 2 0 1 1 0 0 1 1 35 1 78
+3 108 24 9 2 0 0 1 0 0 0 2 49 53 1 75
+1 0 0 0 0 0 0 1 0 0 0 1 52 1 74
+4 204 36 3 10 1 0 2 0 0 0 1 51 0
+5 0 0 0 0 0 0 1 0 0 0 1 51 1 78
+3 108 24 9 2 0 0 1 0 0 1 1 35 3 73 77 79
+3 55 5 5 2 0 1 1 0 0 1 1 35 1 78
+3 108 24 9 2 0 0 1 0 0 0 2 53 54 0
+0 0 0 0 0 0 0 1 0 0 0 2 35 55 0
+3 108 24 9 2 0 0 1 0 0 0 2 35 54 0

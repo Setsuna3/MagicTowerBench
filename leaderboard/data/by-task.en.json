@@ -1,0 +1,200 @@
+{
+  "Steel Plains": {
+    "max_points": 6,
+    "scores": {
+      "GPT-6.3 Astra": 6.0,
+      "Gemini Neon": 6.0,
+      "DeepSeek V4.1 Flash": 6.0,
+      "Doubao-Seed-Evolving": 6.0,
+      "GPT-6.2 Sol": 6.0,
+      "GPT-6 Luna": 6.0,
+      "GPT-6 Astra": 6.0,
+      "Gemini Helium": 6.0,
+      "MiniMax M4": 6.0,
+      "Qwen4 Max": 6.0,
+      "GPT-6.1 Terra": 6.0,
+      "Kimi K3.2 Flash": 6.0,
+      "GPT-6.2 Astra": 6.0
+    }
+  },
+  "Sapphire Tree": {
+    "max_points": 6,
+    "scores": {
+      "GPT-6.3 Astra": 6.0,
+      "Gemini Neon": 6.0,
+      "DeepSeek V4.1 Flash": 6.0,
+      "Doubao-Seed-Evolving": 6.0,
+      "GPT-6.2 Sol": 6.0,
+      "GPT-6 Luna": 6.0,
+      "GPT-6 Astra": 6.0,
+      "Gemini Helium": 6.0,
+      "MiniMax M4": 6.0,
+      "Qwen4 Max": 6.0,
+      "GPT-6.1 Terra": 6.0,
+      "Kimi K3.2 Flash": 6.0,
+      "GPT-6.2 Astra": 6.0
+    }
+  },
+  "White Star Emperor Battle": {
+    "max_points": 8,
+    "scores": {
+      "GPT-6.3 Astra": 8.0,
+      "Gemini Neon": 8.0,
+      "DeepSeek V4.1 Flash": 6.434700989951392,
+      "Doubao-Seed-Evolving": 4.364495303512218,
+      "GPT-6.2 Sol": 8.0,
+      "GPT-6 Luna": 2.728267575890536,
+      "GPT-6 Astra": 7.162723747143068,
+      "Gemini Helium": 8.0,
+      "MiniMax M4": 6.434700989951392,
+      "Qwen4 Max": 6.216206197234642,
+      "GPT-6.1 Terra": 7.060224217297973,
+      "Kimi K3.2 Flash": 5.408363843986507,
+      "GPT-6.2 Astra": 8.0
+    }
+  },
+  "Spike Tower": {
+    "max_points": 6,
+    "scores": {
+      "GPT-6.3 Astra": 6.0,
+      "Gemini Neon": 6.0,
+      "DeepSeek V4.1 Flash": 6.0,
+      "Doubao-Seed-Evolving": 2.091497975708502,
+      "GPT-6.2 Sol": 6.0,
+      "GPT-6 Luna": 1.565217391304348,
+      "GPT-6 Astra": 6.0,
+      "Gemini Helium": 6.0,
+      "MiniMax M4": 6.0,
+      "Qwen4 Max": 6.0,
+      "GPT-6.1 Terra": 6.0,
+      "Kimi K3.2 Flash": 6.0,
+      "GPT-6.2 Astra": 6.0
+    }
+  },
+  "Witch Clan Territory · Cabin (Part I)": {
+    "max_points": 6,
+    "scores": {
+      "GPT-6.3 Astra": 6.0,
+      "Gemini Neon": 6.0,
+      "DeepSeek V4.1 Flash": 2.47218045112782,
+      "Doubao-Seed-Evolving": 3.6033834586466167,
+      "GPT-6.2 Sol": 6.0,
+      "GPT-6 Luna": 5.978571428571429,
+      "GPT-6 Astra": 6.0,
+      "Gemini Helium": 6.0,
+      "MiniMax M4": 5.253383458646617,
+      "Qwen4 Max": 6.0,
+      "GPT-6.1 Terra": 6.0,
+      "Kimi K3.2 Flash": 5.978571428571429,
+      "GPT-6.2 Astra": 6.0
+    }
+  },
+  "The Wilds": {
+    "max_points": 6,
+    "scores": {
+      "GPT-6.3 Astra": 6.0,
+      "Gemini Neon": 5.940210295395209,
+      "DeepSeek V4.1 Flash": 2.7646888576470774,
+      "Doubao-Seed-Evolving": 4.324138538279998,
+      "GPT-6.2 Sol": 5.940210295395209,
+      "GPT-6 Luna": 2.1339148195864523,
+      "GPT-6 Astra": 5.940210295395209,
+      "Gemini Helium": 5.838006772827182,
+      "MiniMax M4": 4.901656330192729,
+      "Qwen4 Max": 4.941381766869214,
+      "GPT-6.1 Terra": 5.122930086247139,
+      "Kimi K3.2 Flash": 4.848975666761088,
+      "GPT-6.2 Astra": 5.9417469706790635
+    }
+  },
+  "Tower of Illusions I": {
+    "max_points": 10,
+    "scores": {
+      "GPT-6.3 Astra": 9.963083231518,
+      "Gemini Neon": 9.073550157407277,
+      "DeepSeek V4.1 Flash": 3.0952976842339983,
+      "Doubao-Seed-Evolving": 5.025682158652943,
+      "GPT-6.2 Sol": 8.51093285175924,
+      "GPT-6 Luna": 0.0,
+      "GPT-6 Astra": 8.392201952067046,
+      "Gemini Helium": 8.04991661208126,
+      "MiniMax M4": 5.151699262650794,
+      "Qwen4 Max": 5.029848498296178,
+      "GPT-6.1 Terra": 6.20700570989024,
+      "Kimi K3.2 Flash": 3.172863974634229,
+      "GPT-6.2 Astra": 9.433086034343125
+    }
+  },
+  "Haunted Mansion": {
+    "max_points": 10,
+    "scores": {
+      "GPT-6.3 Astra": 9.968222483985576,
+      "Gemini Neon": 8.95043492947353,
+      "DeepSeek V4.1 Flash": 0.0,
+      "Doubao-Seed-Evolving": 5.613685710915762,
+      "GPT-6.2 Sol": 9.126725210134943,
+      "GPT-6 Luna": 0.6470568443268374,
+      "GPT-6 Astra": 9.217908052285864,
+      "Gemini Helium": 8.751175745171684,
+      "MiniMax M4": 6.937413186488885,
+      "Qwen4 Max": 7.618335475923681,
+      "GPT-6.1 Terra": 6.887082225901765,
+      "Kimi K3.2 Flash": 5.69348572855817,
+      "GPT-6.2 Astra": 9.784288906145749
+    }
+  },
+  "Mystic Stone Realm II": {
+    "max_points": 12,
+    "scores": {
+      "GPT-6.3 Astra": 10.33359156175572,
+      "Gemini Neon": 5.2169450851209715,
+      "DeepSeek V4.1 Flash": 0.0,
+      "Doubao-Seed-Evolving": 0.0,
+      "GPT-6.2 Sol": 8.440102501331127,
+      "GPT-6 Luna": 0.0,
+      "GPT-6 Astra": 8.019587219252914,
+      "Gemini Helium": 8.620823991310786,
+      "MiniMax M4": 2.4246048596140612,
+      "Qwen4 Max": 0.0,
+      "GPT-6.1 Terra": 0.0,
+      "Kimi K3.2 Flash": 0.0,
+      "GPT-6.2 Astra": 9.815518852229808
+    }
+  },
+  "Magic Tower 50F (Normal Ending)": {
+    "max_points": 15,
+    "scores": {
+      "GPT-6.3 Astra": 14.646283202751768,
+      "Gemini Neon": 5.5330594305369765,
+      "DeepSeek V4.1 Flash": 0,
+      "Doubao-Seed-Evolving": 1.5,
+      "GPT-6.2 Sol": 4.893655646856487,
+      "GPT-6 Luna": 0.75,
+      "GPT-6 Astra": 5.660710873304032,
+      "Gemini Helium": 2.25,
+      "MiniMax M4": 0.75,
+      "Qwen4 Max": 0.75,
+      "GPT-6.1 Terra": 1.5,
+      "Kimi K3.2 Flash": 0.75,
+      "GPT-6.2 Astra": 12.217943818077583
+    }
+  },
+  "Fate’s Finale (Chapter 1)": {
+    "max_points": 15,
+    "scores": {
+      "GPT-6.3 Astra": 10.829229122055674,
+      "Gemini Neon": 3.0,
+      "DeepSeek V4.1 Flash": 0,
+      "Doubao-Seed-Evolving": 0,
+      "GPT-6.2 Sol": 0,
+      "GPT-6 Luna": 0,
+      "GPT-6 Astra": 0,
+      "Gemini Helium": 0,
+      "MiniMax M4": 0,
+      "Qwen4 Max": 0,
+      "GPT-6.1 Terra": 0,
+      "Kimi K3.2 Flash": 0,
+      "GPT-6.2 Astra": 7.715203426124196
+    }
+  }
+}

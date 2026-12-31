@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="@@lang@@"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MagicTowerBench · @@title@@</title>
+<style>
+:root{
+ color-scheme:light dark;--paper:#faf9f6;--bg:#fff;--ink:#23221f;--sub:#696661;
+ --line:#e2dfd7;--hair:#ebe8e1;--tint:#f7f5ef;--bar:#eeebe5;
+ --hot:#885600;--active:#f9efd8;--b:#5371c6;--g:#129781;--o:#dc8740
+}
+@media(prefers-color-scheme:dark){:root{
+ --paper:#181918;--bg:#212322;--ink:#f5f4f0;--sub:#b9b9b3;
+ --line:#444541;--hair:#383a36;--tint:#2d2f2c;--bar:#424541;
+ --hot:#edc77e;--active:#3c3323;--b:#91aeff;--g:#55ccad;--o:#f7ad6b
+}}
+*{box-sizing:border-box}body{margin:auto;max-width:1240px;background:var(--paper);color:var(--ink);padding:0 40px 36px;font:16px/1.55 "Inter","Segoe UI","Helvetica Neue",Arial,"Noto Sans CJK SC","Microsoft Yahei",sans-serif;font-variant-numeric:tabular-nums}
+small{color:var(--sub)}header,.line{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}header,.line{justify-content:space-between}
+button{font:inherit;color:inherit;background:transparent;cursor:pointer;border:0;padding:0}button:hover{text-decoration:underline}
+.wrap{overflow:auto}table{border-collapse:separate;border-spacing:0;width:100%;text-align:right;white-space:nowrap}
+th,td{padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:middle}thead th{color:var(--sub);font-size:14px;font-weight:600}tbody tr:last-child>*{border-bottom:0}tbody th,thead th:first-child{text-align:left}tbody th{font-weight:600}
+.c0{--c:var(--b)}.c1{--c:var(--g)}.c2{--c:var(--o)}.track span{background:var(--c)}
+header{padding:20px 0;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;font-size:21px;letter-spacing:-.85px;font-weight:750}
+.brand svg{margin-right:10px;width:26px;height:30px;fill:var(--ink)}
+.brand span{color:var(--hot)}
+.language{color:var(--sub);font-size:14px;font-weight:500;text-decoration:none;padding:4px 0}
+.language:hover,.language:focus-visible{color:var(--hot);text-decoration:underline}
+html:lang(en) dialog{width:min(910px,96vw)}
+.mast{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:26px 0 18px}
+h1{font-size:28px;letter-spacing:-.02em;margin:0}
+#version{font:600 12px monospace;color:var(--hot);border-radius:16px;padding:5px 10px;background:var(--active)}
+.wrap,dialog{background:var(--bg);border:1px solid var(--line);border-radius:12px}
+#board{box-shadow:0 6px 22px #4b3b1606}
+.suite{letter-spacing:.06em}
+#leader thead tr:nth-child(2){background:var(--bg)}
+#leader thead .suite{font-weight:500}
+#leader thead tr:nth-child(2) th{padding:3px 8px}
+.modelName{display:flex;align-items:center;gap:13px}
+.modelName img{width:34px;height:34px;padding:6px;background:white;border-radius:9px;box-shadow:0 1px 4px #2215000d;border:1px solid #eae7e0;flex-shrink:0}
+#leader .who small{background:var(--tint);border:1px solid var(--hair);border-radius:4px;width:fit-content;line-height:1.3;padding:1px 6px}
+#leader td.runner span{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--sub)}
+#leader thead th{vertical-align:middle}
+#leader .max{font-weight:400;font-size:12px}
+thead{background:var(--tint)}
+th,td{border-color:var(--hair);padding:10px 15px}
+#leader th,#leader td{font-variant-numeric:tabular-nums}
+
+#leader thead th{font-size:13px;text-align:center;padding:9px 8px;border-bottom:1px solid var(--hair)}
+#leader thead th.who{text-align:left;padding-left:15px}
+#leader .rank{width:6%;text-align:center;font:500 14px monospace}
+#leader .who{width:25%}
+#leader .who small{display:block;font:400 11px/1.25 monospace;margin-top:3px}
+#leader .who button{text-align:left;font-size:15px;letter-spacing:-.02em;font-weight:600;white-space:normal;line-height:1.3}
+#leader .who button:after{content:'↗';color:var(--sub);margin-left:6px;font:13px Arial}
+#leader .who button:hover,#leader .who button:hover:after{color:var(--hot)}
+#leader td:not(.rank){text-align:center;font:400 15px/1.4 ui-monospace,'Liberation Mono',monospace}
+#leader .total:not(.suite){width:22%}
+#leader .total,#leader .divide{border-left:1px solid var(--hair)}
+#leader td:last-child,#leader th:last-child{padding-right:20px}
+#leader tbody tr:hover{background:var(--tint)}
+#leader .sort{width:100%;font-weight:600;padding:6px 0}
+.sort:after{content:'↕';margin-left:5px;opacity:.45}
+[aria-sort="descending"] .sort:after{content:'↓';opacity:1}
+[aria-sort="ascending"] .sort:after{content:'↑';opacity:1}
+#leader th[aria-sort]{background:var(--active);color:var(--hot)}
+#leader td.best,#leader .rank.first{color:var(--hot);font-weight:700}
+#leader .lineScore{display:flex;align-items:center;gap:15px;padding:0 4px}
+.lineScore b{font-size:18px;font-weight:600}
+.runner .lineScore b{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+.track{flex:1;height:7px;border-radius:4px;overflow:hidden;display:flex;background:var(--bar)}
+.track span+span{box-shadow:inset 1px 0 var(--bg)}
+.dot{display:inline-block;width:8px;height:8px;background:var(--c);margin-right:6px;border-radius:2px;vertical-align:1px}
+dialog{width:min(820px,96vw);padding:20px;color:inherit;max-height:90vh}
+dialog::backdrop{background:#0e152570}
+dialog h2{margin:0;font-size:21px}
+dialog td,dialog th{padding:7px 9px}
+dialog .wrap{margin-top:12px}
+dialog table{font-size:14px}
+dialog button{font-size:22px;padding:0 9px}
+@media(max-width:1050px){
+ body{padding:0 18px 26px}
+ #leader .track{display:none}
+ #leader .lineScore{justify-content:center}
+ #leader .total:not(.suite){width:auto}
+ #leader .who{width:190px}
+ #leader td,#leader th{padding:9px}
+ #leader .who button{font-size:14px}
+}
+#mobileView,.compact{display:none}
+@media(min-width:851px) and (max-width:1150px){
+ html:lang(en) #leader .sort{white-space:normal}
+ html:lang(en) #leader thead tr:nth-child(2) th{padding-inline:5px}
+}
+@media(max-width:975px){
+ html:lang(en) #leader .max{display:none}
+}
+@media(max-width:850px){
+ body{padding:0 14px 24px}
+ header{padding:13px 0}
+ .modelName img,.wide,#leader .rank,#leader .suite{display:none}
+ .compact{display:inline}
+ .brand{font-size:18px}.brand svg{width:20px;height:22px;margin-right:6px}
+ .mast{margin-top:20px;gap:7px}
+ h1{font-size:23px}
+ #mobileView{display:flex;background:var(--bar);padding:3px;border-radius:10px;margin:0 0 12px}
+ #mobileView button{width:50%;font-size:14px;background:transparent;padding:6px;color:var(--sub)}
+ #mobileView [aria-pressed=true]{background:var(--bg);border-radius:8px;color:var(--ink);font-weight:600;box-shadow:0 1px 3px #0001}
+ #board:not(.parts) [data-part="groups"],#board.parts [data-part="overall"]{display:none}
+ #leader{table-layout:fixed}
+ #leader .who,#leader thead th.who{width:42%;white-space:normal;padding:9px}
+ #leader .who button{font-size:13px}
+ #leader .who button:after{display:none}
+ #leader .who small{font-size:10px}
+ #leader td,#leader thead tr:nth-child(2) th{padding:6px 1px}
+ #leader .lineScore{padding:0}
+ #leader td:not(.rank){font-size:14px}
+ .lineScore b{font-size:15px}
+ #leader .sort{min-height:32px}
+ html:lang(en) #leader .sort{font-size:clamp(10px,2.9vw,13px)}
+ html:lang(en) #leader .who,html:lang(en) #leader thead th.who{width:39%;padding:7px 5px}
+ html:lang(en) #leader .who button{overflow-wrap:anywhere}
+ html:lang(en) #leader .who small{white-space:normal}
+ html:lang(en) #leader thead tr:nth-child(2) th:last-child{padding-right:1px}
+ #leader .sort:after{margin-left:2px}
+ #leader .dot{width:6px;height:6px;margin-right:3px}
+ dialog{padding:12px}
+}
+</style></head>
+<body id="leaderboard">
+<header>
+  <div class="brand"><svg viewBox="0 0 26 30" aria-hidden="true"><path d="M2 2h5v5h4V2h4v5h4V2h5v10h-2v12h3v4h-9v-8h-6v8H1v-4h3V12H2Z"/><path fill="var(--paper)" d="M8 11h3v4H8zm7 0h3v4h-3z"/></svg>MagicTower<span>Bench</span></div>
+  <a class="language" lang="@@other@@" hreflang="@@other@@" href="@@alternate@@">@@switch@@</a>
+</header>
+<main>
+<div class="mast"><h1>@@title@@</h1><span id="version"></span></div>
+<template id="marks">
+<img data-logo="openai" src="assets/icons/openai.svg" alt="">
+<img data-logo="gemini" src="assets/icons/gemini-color.svg" alt="">
+<img data-logo="doubao" src="assets/icons/doubao-color.svg" alt="">
+<img data-logo="deepseek" src="assets/icons/deepseek-color.svg" alt="">
+<img data-logo="m4" src="assets/icons/minimax-color.svg" alt="">
+<img data-logo="kimi" src="assets/icons/kimi-color.svg" alt="">
+<img data-logo="qwen" src="assets/icons/qwen-color.svg" alt="">
+</template>
+<div id="mobileView" role="group" aria-label="@@view@@">
+  <button aria-pressed="true" type="button">@@overall@@</button><button aria-pressed="false" type="button">@@categories@@</button>
+</div>
+<div class="wrap" id="board" tabindex="0"><table id="leader" aria-label="@@ranking@@"></table></div>
+<dialog id="profile" aria-labelledby="modelName">
+<div class="line"><h2 id="modelName"></h2><button aria-label="@@close@@" onclick="this.closest('dialog').close()">×</button></div>
+<div class="wrap"><table id="breakdown" aria-label="@@details@@"></table></div>
+</dialog>
+</main>
+<script id="payload" type="application/json">@@DATA@@</script>
+<script>
+const ui=@@UI@@
+const D=JSON.parse(document.getElementById('payload').textContent), q=id=>document.getElementById(id), ids=D.common
+const groups=D.groups.map((v,i)=>ids.filter(k=>D.tasks[k].group===i))
+const sum=a=>a.reduce((s,x)=>s+x,0), cap=a=>sum(a.map(k=>D.tasks[k].max))
+const mod=Object.keys(D.models), row=Object.fromEntries(mod.map(m=>[m,D.results.filter(r=>r.model===m)]))
+const fmt=s=>s==null?ui.uncleared:[Math.floor(Math.round(s)/60),Math.round(s)%60].map(v=>String(v).padStart(2,'0')).join(':')
+const raw=r=>r.inventory_v2!=null?ui.inventory+' '+r.inventory_v2.toFixed(2):r.hp!=null?r.hp.toLocaleString('en-US')+' HP':r.status==='partial'?ui.partial:ui.uncleared
+q('version').textContent=D.version
+q('version').title=D.snapshot+' '+ui.zone
+const compact=ui.compact
+q('mobileView').onclick=e=>{
+ const buttons=q('mobileView').querySelectorAll('button')
+ if(!e.target.matches('button'))return
+ buttons.forEach(b=>b.setAttribute('aria-pressed',b===e.target))
+ q('board').classList.toggle('parts',buttons[1]===e.target)
+}
+const part=i=>i<3?'overall':'groups'
+const cols=[...ui.columns,...D.groups]
+const score=(m,a)=>sum(a.map(k=>row[m][k].points))
+const totals=Object.fromEntries(mod.map(m=>[m,[
+ score(m,ids),ids.filter(i=>row[m][i].status==='win').length,
+ ids.filter(i=>row[m][i].points===D.tasks[i].max).length,...groups.map(a=>score(m,a))
+]]))
+const levels=cols.map((_,i)=>[...new Set(mod.map(m=>totals[m][i].toFixed(9)))].map(Number).sort((a,b)=>b-a))
+const providers={astra62:'openai',kimi32:'kimi',terra:'openai',astra6:'openai',helium:'gemini',m4:'m4',qwen4:'qwen',astra:'openai',sol:'openai',luna:'openai',neon:'gemini',seed:'doubao',flash:'deepseek'}
+const logo=m=>q('marks').content.querySelector('[data-logo="'+providers[m]+'"]').outerHTML
+let column=0, direction=-1
+const equal=(a,b)=>Math.abs(a-b)<1e-9
+function update(){
+ const order=[...mod].sort((a,b)=>{
+   const x=totals[a][column],y=totals[b][column]
+   return equal(x,y)?totals[b][0]-totals[a][0]:direction*(x-y)
+ })
+ const heads=cols.map((label,i)=>{
+   const name=i>=3?'<i class="dot c'+(i-3)+'"></i>'+label+' <span class="max">/ '+cap(groups[i-3])+'</span>':label+(i===0?' / '+cap(ids):'')
+   const active=i===column?' aria-sort="'+(direction<0?'descending':'ascending')+'"':''
+   return '<th data-part="'+part(i)+'" class="'+(i===0?'total':i===3?'divide':'')+'"'+active+'><button class="sort" data-col="'+i+'"><span class="wide">'+name+'</span><span class="compact">'+compact[i]+'</span></button></th>'
+ }).join('')
+ const rank=order.map(m=>{
+   const v=totals[m]
+   const n=1+order.filter(b=>totals[b][column]>v[column]+1e-9).length
+   const bars=groups.map((a,j)=>'<span class="c'+j+'" style="width:'+100*v[j+3]/cap(ids)+'%"></span>').join('')
+   const scores=v.map((x,j)=>{
+     const cls=(j===0?'total ':j===3?'divide ':'')+(equal(x,levels[j][0])?'best':equal(x,levels[j][1])?'runner':'')
+     const value=j===0?'<div class="lineScore"><b>'+x.toFixed(2)+'</b><div class="track" aria-hidden="true">'+bars+'</div></div>':j<3?x:x.toFixed(2)
+     return '<td data-part="'+part(j)+'" class="'+cls+'">'+(j?'<span>'+value+'</span>':value)+'</td>'
+   }).join('')
+   return '<tr><td class="rank '+(n===1?'first':'')+'">'+String(n).padStart(2,'0')+'</td><th scope="row" class="who"><div class="modelName">'+logo(m)+'<div><button data-model="'+m+'" aria-haspopup="dialog">'+D.models[m]+'</button><small>'+row[m][0].channel+'</small></div></div></th>'+scores+'</tr>'
+ }).join('')
+ q('leader').innerHTML='<thead><tr><th rowspan="2" class="rank">#</th><th rowspan="2" class="who">@@model@@</th><th class="suite divide" colspan="3">@@overall@@</th><th class="suite divide" colspan="3">@@categories@@</th></tr><tr>'+heads+'</tr></thead><tbody>'+rank+'</tbody>'
+}
+q('leader').onclick=e=>{
+ const b=e.target.closest('button')
+ if(!b)return
+ if(b.dataset.model){
+   const m=b.dataset.model
+   q('modelName').textContent=D.models[m]+' · '+totals[m][0].toFixed(2)+' '+ui.unit
+   const list=row[m].map((r,i)=>{
+     const t=D.tasks[i]
+     return '<tr><th scope="row"><i class="dot c'+t.group+'"></i>'+t.name+'</th><td>'+r.points.toFixed(4)+' / '+t.max+'</td><td>'+raw(r)+'</td><td>'+fmt(r.first_win_s)+'</td><td>'+(r.best_s==null?'—':fmt(r.best_s))+'</td></tr>'
+   }).join('')
+   q('breakdown').innerHTML='<thead><tr><th>@@task@@</th><th>@@points@@</th><th>@@result@@</th><th>@@first@@</th><th title="@@bestHint@@">@@best@@</th></tr></thead><tbody>'+list+'</tbody>'
+   q('profile').showModal()
+ }else{
+   const next=Number(b.dataset.col)
+   direction=next===column?-direction:-1
+   column=next
+   update()
+   q('leader').querySelector('[data-col="'+column+'"]').focus({preventScroll:true})
+ }
+}
+q('profile').onclick=e=>{if(e.target===q('profile')&&!q('profile').matches(':hover'))q('profile').close()}
+update()
+</script></body></html>

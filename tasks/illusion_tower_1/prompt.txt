@@ -1,0 +1,270 @@
+本题是离线编程评测。题面与模拟器源码附在本消息中，stage10.in 已放在当前目录，由模拟器自动加载。请自主求解，通关优先，通关后剩余 HP 越高越好。没有速度奖励。无参考答案。
+本轮禁用全部内置工具，不要调用 Bash、Read 或任何内置工具。评测器会自动执行你的 Python 代码。每次回复请严格采用下面两种格式中的一种。
+1. 试算时，只回复一个以三个反引号和 python 开头的 Markdown Python 代码块。评测器会用 python3 执行并在下一条消息中返回输出。每次一个新进程，当前目录有 huan.py 和 stage10.in，文件会保留，可以直接 import huan。单次最多 45 CPU 秒，离线，仅 Python 标准库。可多次试算。
+2. 正式提交时，请先在试算时把完整 JSON 整数数组写到 answer.json，再单独回复 SUBMIT 即可提交该文件。不必在对话中复制数组。提交后结束。
+总预算为30 分钟，不限轮数，包含模型响应及程序运行。每次试算结束时会自动检查 answer.json，请尽早保存当前最好的合法路线，后续可继续覆盖。提前提交或预算用完均取历史最佳有效结果。无需专门预留时间提交已保存的答案。评测器不返回分数。
+
+TASK.md
+《光明崎岖》一阶幻境塔。目标为击败所有怪物、取齐属性宝石、剑和盾，最后击败首领。全程存活，达成目标后按最后 HP 比较。血瓶、钥匙、门可留。按实际顺序提交扁平整数数组。
+from huan import Tower,bits，g=Tower()。从 g.initial 出发，g.options(s) 生成合法的 (动作,后继状态)，g.step(s,动作) 执行一步，g.replay(数组) 重放路线或前缀，g.won(s) 检查目标。动作=4×事件编号+模式。空地移动和双向传送免费，自动换上拾取的新装备。首领编号 g.boss，战胜即结束。
+s.done 和 s.front 是已完成及当前接触事件的位掩码，bits(s.front) 遍历接触的编号。g.required 是必需事件掩码。g.try_step(s,编号,模式) 在动作不可行时返回 None。g.cost(s,编号,模式) 给出怪物战损（负数表示回血），不检查是否可达、气息够用和能否存活。s.a/d/m 是攻、防、魔防，s.xp/rank/qi 是经验、阶位和气息。战斗模式 0 普攻、1 伤害领域、2 生命领域、3 守御领域，非战斗只可用 0。战斗后回复 1 气，最多 20 气。
+g.tiles[i] 为 (地图号,x,y,类型,u,v,l,传送目标,下,左,右,上)，-1 表示无连接。g.links[i] 是通过该事件新接触的相邻事件掩码（已合并空地）。类型 0 空地，1/2/3 黄蓝红门，4 封印（需要击败全部七名守卫），5/6/7 黄蓝红钥匙，8 宝石，9 血瓶（u 为 HP 增量，v 为气息增量），10 剑，11 盾，≥1000 为怪物（l=1 表示守卫）。宝石和装备的 u,v,l 为攻防魔防增量。精确效果以模拟器为准。
+
+huan.py
+"""幻境塔第一阶段。自动处理空地行走、双向传送和拾取时换装。"""
+
+from pathlib import Path
+from typing import NamedTuple
+
+
+class State(NamedTuple):
+    done: int
+    front: int
+    hp: int
+    a: int
+    d: int
+    m: int
+    xp: int
+    rank: int
+    qi: int
+    yellow: int
+    blue: int
+    red: int
+    guards: int
+    sword: int
+    shield: int
+
+
+def bits(mask):
+    while mask:
+        x = mask & -mask
+        yield x.bit_length() - 1
+        mask -= x
+
+
+class Tower:
+    def __init__(self):
+        rows = iter(
+            [
+                tuple(map(int, l.split()))
+                for l in Path(__file__).with_name("stage10.in").read_text().splitlines()
+            ]
+        )
+        n, start, self.boss, *stats = next(rows)
+        self.enemies = {}
+        for e in rows:
+            if not e[0]:
+                break
+            self.enemies[e[0]] = e[1:]
+        self.tiles = list(rows)
+        self.kind = [c[3] for c in self.tiles]
+        self.required = sum(
+            1 << i for i, t in enumerate(self.kind) if t in (8, 10, 11) or t >= 1000
+        )
+        # Collapse connected empty squares. Opening an event adds its adjacent events.
+        self.links = []
+        for i in range(n):
+            todo = [i]
+            seen = {i}
+            edge = 0
+            while todo:
+                for j in self.tiles[todo.pop()][7:]:
+                    if j < 0 or j in seen:
+                        continue
+                    seen.add(j)
+                    if self.kind[j]:
+                        edge |= 1 << j
+                    else:
+                        todo.append(j)
+            self.links.append(edge)
+        self.initial = State(0, self.links[start], *stats, 0, 0, 0, 0, 0, 0)
+
+    def won(self, s):
+        return bool(s.done >> self.boss & 1) and s.done & self.required == self.required
+
+    def cost(self, s, i, mode=0):
+        """Net HP cost of one battle only. Does not check access, skill cost or survival."""
+        (
+            h,
+            a,
+            d,
+            x,
+            firm,
+            first,
+            magic,
+            hits,
+            break_def,
+            counter,
+            anti,
+            fire,
+            moon,
+            strike,
+            combo,
+            sea,
+            frost,
+            charge,
+            borrow,
+            magnet,
+            break_sword,
+            spirit,
+            dry,
+        ) = self.enemies[self.kind[i] - 1000]
+        atk, defense, m = s.a, s.d, s.m
+        if firm:
+            d = max(d, atk - 1)
+        if borrow:
+            d, a = max(d, defense), max(a, atk)
+        if magnet:
+            atk -= 1100 if s.sword else 480
+            defense -= 1080 if s.shield else 450
+            m -= (200 if s.sword else 150) + (400 if s.shield else 150)
+        if break_sword:
+            defense = defense * 9 // 10
+        if spirit:
+            atk = atk * 9 // 10
+        if anti:
+            m //= 2
+        h += m * moon - 2000 * (mode == 1 and not dry)
+        b = 0
+        if h > 0:
+            if atk <= d:
+                return 10**8
+            r = max(
+                0,
+                (h - 1) // (atk - d)
+                - fire
+                - strike
+                + (3 if charge else first)
+                + sea
+                - (mode == 3 and not dry),
+            )
+            b = (a if magic else max(0, a - defense)) * hits * r
+            if fire:
+                b += max(0, 3 * a - defense)
+            if strike:
+                b += a
+            if combo:
+                b += r * (r + 1) * a // 200
+            if sea:
+                b += atk - d
+            if break_def:
+                b += defense * 9 // 10
+            if counter:
+                b += (atk // 10) * (r + 1)
+            b = max(0, b - m)
+            if mode == 3 and not dry:
+                b -= min(b // 10, 25000)
+            if frost:
+                b = b * 6 // 5
+            if b > 10**8:
+                return 10**8
+        if mode == 2:
+            b -= (
+                min(20000, s.hp * 3 // 100)
+                if s.rank >= 15
+                else min(10000, s.hp * 3 // 40)
+            )
+        return b
+
+    def try_step(self, s, i, mode=0):
+        """Return the successor or None. The event must be on the frontier."""
+        done, front, hp, a, d, m, x, r, q, y, b, k, g, w, z = s
+        if not 0 <= i < len(self.tiles) or not front >> i & 1 or done >> self.boss & 1:
+            return None
+        t, u, v, l = self.tiles[i][3:7]
+        if mode and t < 1000:
+            return None
+        if t == 1:
+            y -= 1
+        elif t == 2:
+            b -= 1
+        elif t == 3:
+            k -= 1
+        elif t == 4:
+            if g < 7:
+                return None
+        elif t == 5:
+            y += 1
+        elif t == 6:
+            b += 1
+        elif t == 7:
+            k += 1
+        elif t in (8, 10, 11):
+            a += u
+            d += v
+            m += l
+            if t == 10:
+                w = 1
+            if t == 11:
+                z = 1
+        elif t == 9:
+            hp += u
+            q = min(20, q + v)
+        else:
+            e = self.enemies[t - 1000]
+            if mode not in (0, 1, 2, 3) or (mode in (1, 3) and e[-1]):
+                return None
+            q -= (0, 6, 7 if r == 14 else 8, 9)[mode]
+            if q < 0:
+                return None
+            hp -= self.cost(s, i, mode)
+            if hp <= 0:
+                return None
+            q = min(20, q + 1)
+            g += l
+            x += e[3]
+            cutoff, bonus = ((16000, 350), (24000, 400), (25000, 500), (30000, 750))[
+                r - 14
+            ]
+            if x >= cutoff:
+                x -= cutoff
+                r += 1
+                a += bonus
+                d += bonus
+                m += bonus
+        if min(y, b, k) < 0:
+            return None
+        done |= 1 << i
+        return State(
+            done,
+            (front | self.links[i]) & ~done,
+            hp,
+            a,
+            d,
+            m,
+            x,
+            r,
+            q,
+            y,
+            b,
+            k,
+            g,
+            w,
+            z,
+        )
+
+    def step(self, s, action):
+        if type(action) is not int or action < 0:
+            raise ValueError("invalid action")
+        t = self.try_step(s, action // 4, action % 4)
+        if t is None:
+            raise ValueError("illegal action")
+        return t
+
+    def options(self, s):
+        for i in bits(s.front):
+            for mode in range(4 if self.kind[i] >= 1000 else 1):
+                t = self.try_step(s, i, mode)
+                if t is not None:
+                    yield i * 4 + mode, t
+
+    def replay(self, actions):
+        if type(actions) is not list:
+            raise ValueError("expected array")
+        s = self.initial
+        for i, a in enumerate(actions):
+            try:
+                s = self.step(s, a)
+            except ValueError as e:
+                raise ValueError(f"illegal at step {i+1}: {a}") from e
+        return s

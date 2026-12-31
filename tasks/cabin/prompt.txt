@@ -1,0 +1,321 @@
+本题是离线编程评测。所有题目数据已直接附在本消息中。请自主求解，通关优先，通关后剩余 HP 越高越好。没有速度奖励。无参考答案。
+本轮禁用全部内置工具，不要调用 Bash、Read 或任何内置工具。评测器会自动执行你的 Python 代码。每次回复请严格采用下面两种格式中的一种。
+1. 试算时，只回复一个以三个反引号和 python 开头的 Markdown Python 代码块。评测器会用 python3 执行并在下一条消息中返回输出。每次一个新进程，当前目录有 wuzu.py 和 stage6a.in，文件会保留，可以直接 import wuzu。单次最多 45 CPU 秒，离线，仅 Python 标准库。可多次试算。
+2. 正式提交时，请先在试算时把完整 JSON 整数数组写到 answer.json，再单独回复 SUBMIT 即可提交该文件。不必在对话中复制数组。提交后结束。
+总预算为30 分钟，不限轮数，包含模型响应及程序运行。每次试算结束时会自动检查 answer.json，请尽早保存当前最好的合法路线，后续可继续覆盖。提前提交或预算用完均取历史最佳有效结果。无需专门预留时间提交已保存的答案。评测器不返回分数。
+
+TASK.md
+在《光明崎岖》巫族领地屋内前半段，从入口出发，收齐所有属性宝石、击败所有有经验的怪物，最后走到出口。必须始终存活。无经验怪物和血瓶可以留。只比较到达出口的剩余 HP，越高越好。
+使用 from wuzu import Wuzu 和 g=Wuzu()。从 g.initial 出发。推荐调用 g.options(s)，它返回若干 (actions, new_state)，每项表示走到下一次战斗、拾取或出口的一段操作和结算后状态。将各段 actions 按顺序拼接成一个扁平 JSON 整数数组提交。g.replay(actions) 重放，g.won(s) 判断是否到达合格终点。
+可选逐步接口有 g.legal(s) 返回动作到代价的字典、g.step(s,i) 执行单步、g.successors(s) 逐项给出 (动作,新状态)。小于 128 的操作在相邻位置攻击指定格或拾取该格的防御宝石，128+i 走到格 i。激光怪对同行或同列的落脚格造成伤害，各来源叠加。可自由走动的安全连通区域自动合并，等价站位用最小编号代表。自动拾取相邻血瓶、攻击和魔防宝石，自动进行无伤战斗，并在战斗中自动选取低损装备。站在激光上时走出该格也要显式行动。具体规则以模拟器为准。
+s.done 为已经处理的事件格位掩码，s.pos 为位置，g.required 为必需事件位掩码。g.tiles[i] 依次为地图号、横纵坐标、类型、生命、攻防魔防增量、气息增量和四邻格编号，-1 表示无邻格。类型 0 为空地、6 为宝石、7 为血瓶、100 以上为怪物编号。g.enemies 的值依次为生命、攻、防、经验、先攻、连击、坚固、借力、抗魔、激光。
+
+wuzu.py
+"""Public simulator for the first room of the Wu clan territory (Map030)."""
+
+from functools import lru_cache
+from heapq import heappop, heappush
+from pathlib import Path
+from typing import NamedTuple
+
+
+class State(NamedTuple):
+    hp: int
+    atk: int
+    defense: int
+    mdef: int
+    done: int
+    pos: int
+
+
+class Wuzu:
+    def __init__(self, path=None):
+        rows = iter(
+            list(map(int, line.split()))
+            for line in Path(path or Path(__file__).with_name("stage6a.in"))
+            .read_text()
+            .splitlines()
+        )
+        n, start, self.exit, hp, a, d, m, xp, rank, qi, enabled = next(rows)
+        self.enemies = {}
+        for eid, *data in rows:
+            if not eid:
+                break
+            self.enemies[eid] = tuple(data)
+        self.tiles = list(rows)
+        assert len(self.tiles) == n < 128 and not enabled
+        self.kind = [r[3] for r in self.tiles]
+        self.neighbors = [tuple(i for i in r[9:] if i >= 0) for r in self.tiles]
+        assert all(
+            j in self.neighbors[i] for j, adj in enumerate(self.neighbors) for i in adj
+        )
+        assert (
+            rank == 9
+            and xp + sum(self.enemies[t][3] for t in self.kind if t >= 100) < 5000
+        )
+        self.required = sum(
+            1 << i
+            for i, t in enumerate(self.kind)
+            if t == 6 or (t >= 100 and self.enemies[t][3])
+        )
+        self.events = sum(1 << i for i, t in enumerate(self.kind) if t)
+        sources = [
+            (i, self.enemies[t][-1])
+            for i, t in enumerate(self.kind)
+            if t >= 100 and self.enemies[t][-1]
+        ]
+        self.beams = [
+            sum(
+                1 << i
+                for i, power in sources
+                if row[1] == self.tiles[i][1] or row[2] == self.tiles[i][2]
+            )
+            for row in self.tiles
+        ]
+        assert all(power == 100 for _, power in sources)
+        self.initial = self._auto(State(hp, a, d, m, 0, start))
+
+    @lru_cache(maxsize=8192)
+    def _damage(self, t, a, d, m):
+        hp, atk, defense, _, first, hits, solid, borrow, anti, _ = self.enemies[t]
+        best = None
+        swords = ((0, 0), (75, 50), (125, 50)) if borrow else ((0, 0),)
+        shields = ((0, 0), (75, 50), (125, 100)) if borrow else ((0, 0),)
+        for da, ma in swords:
+            for dd, md in shields:
+                ca, cd, cm = a - da, d - dd, m - ma - md
+                ed = max(defense, cd) if borrow else defense
+                ea = max(atk, ca) if borrow else atk
+                if ca <= ed:
+                    continue
+                turns = (hp - 1) // (1 if solid else ca - ed) + first
+                loss = max(
+                    0, max(0, ea - cd) * hits * turns - (cm // 2 if anti else cm)
+                )
+                if best is None or loss < best:
+                    best = loss
+        return best
+
+    def damage(self, s, i):
+        return self._damage(self.kind[i], s.atk, s.defense, s.mdef)
+
+    def laser(self, s, i):
+        return (self.beams[i] & ~s.done).bit_count() * 100
+
+    def _auto(self, s):
+        hp, a, d, m, done, pos = s
+        while True:
+            before = done
+            trapped = self.beams[pos] & ~done
+            queue = [pos]
+            seen = {pos}
+            for u in queue:
+                for i in self.neighbors[u]:
+                    if i in seen or i == self.exit:
+                        continue
+                    seen.add(i)
+                    t = self.kind[i]
+                    if t and not (done >> i & 1):
+                        if t == 6 and self.tiles[i][6]:
+                            continue
+                        if t >= 100 and self._damage(t, a, d, m) != 0:
+                            continue
+                        if t in (6, 7):
+                            dh, da, dd, dm = self.tiles[i][4:8]
+                            hp, a, d, m = hp + dh, a + da, d + dd, m + dm
+                        done |= 1 << i
+                    if not trapped and not (self.beams[i] & ~done):
+                        queue.append(i)
+            if done == before:
+                return State(hp, a, d, m, done, min(queue))
+
+    def won(self, s):
+        return s.pos == self.exit and s.done & self.required == self.required
+
+    def legal(self, s):
+        if s.pos == self.exit:
+            return {}
+        actions = {}
+        queue = [s.pos]
+        seen = {s.pos}
+        trapped = self.laser(s, s.pos)
+        for u in queue:
+            for i in self.neighbors[u]:
+                if i in seen:
+                    continue
+                seen.add(i)
+                if i == self.exit:
+                    if s.done & self.required != self.required:
+                        continue
+                elif self.kind[i] and not (s.done >> i & 1):
+                    cost = 0 if self.kind[i] == 6 else self.damage(s, i)
+                    if cost is not None and cost < s.hp:
+                        actions[i] = cost
+                    continue
+                cost = self.laser(s, i)
+                if not cost and not trapped and i != self.exit:
+                    queue.append(i)
+                elif cost < s.hp:
+                    actions[128 + i] = cost
+        return actions
+
+    def _apply(self, s, action, cost):
+        if action < 128:
+            t = s._replace(
+                hp=s.hp - cost,
+                done=s.done | (1 << action),
+                defense=s.defense + self.tiles[action][6],
+            )
+        else:
+            t = s._replace(hp=s.hp - cost, pos=action - 128)
+        return t if t.pos == self.exit else self._auto(t)
+
+    def step(self, s, action):
+        if type(action) is not int or (cost := self.legal(s).get(action)) is None:
+            raise ValueError(f"illegal action {action}")
+        return self._apply(s, action, cost)
+
+    def successors(self, s):
+        for action, cost in self.legal(s).items():
+            yield action, self._apply(s, action, cost)
+
+    def options(self, s):
+        """List (flat action list, state) to the next interaction or exit.
+
+        Unchanged tiles and inventory imply fixed movement costs. For any
+        position keep the cheapest walk. Stop at the first changed event.
+        """
+        heap = [(-s.hp, [], s)]
+        reach = {s.pos: s.hp}
+        result = {}
+        while heap:
+            neg_hp, path, u = heappop(heap)
+            if reach[u.pos] > -neg_hp:
+                continue
+            for i, t in self.successors(u):
+                if t.done != s.done or self.won(t):
+                    key = (t.done, t.pos)
+                    if key not in result or t.hp > result[key][1].hp:
+                        result[key] = (path + [i], t)
+                elif t.hp > reach.get(t.pos, 0):
+                    reach[t.pos] = t.hp
+                    heappush(heap, (-t.hp, path + [i], t))
+        return list(result.values())
+
+    def replay(self, moves):
+        if type(moves) is not list:
+            raise ValueError("expected a list of action IDs")
+        s = self.initial
+        for k, action in enumerate(moves, 1):
+            try:
+                s = self.step(s, action)
+            except ValueError as exc:
+                raise ValueError(f"step {k}: {exc}") from exc
+        return s
+
+stage6a.in
+97 96 0 9645 664 634 633 1619 9 0 0
+104 1280 1155 240 0 1 1 0 0 1 0
+105 410 770 678 0 0 1 0 1 1 0
+106 1015 833 550 0 3 1 0 0 1 0
+107 950 880 450 0 0 1 0 0 1 100
+108 3000 770 430 0 0 1 0 0 1 0
+109 888 999 666 500 0 2 0 0 1 0
+0
+30 11 1 0 0 0 0 0 0 -1 4 -1 -1
+30 6 2 6 0 0 15 0 0 -1 9 -1 -1
+30 8 2 7 1000 0 0 0 0 -1 10 -1 -1
+30 10 2 0 0 0 0 0 0 -1 -1 -1 4
+30 11 2 109 0 0 0 0 0 0 -1 3 5
+30 12 2 0 0 0 0 0 0 -1 11 4 -1
+30 16 2 107 0 0 0 0 0 -1 14 -1 7
+30 17 2 7 1000 0 0 0 0 -1 15 6 8
+30 18 2 107 0 0 0 0 0 -1 16 7 -1
+30 6 3 104 0 0 0 0 0 1 17 -1 -1
+30 8 3 0 0 0 0 0 0 2 19 -1 -1
+30 12 3 7 1000 0 0 0 0 5 22 -1 -1
+30 14 3 0 0 0 0 0 0 -1 24 -1 13
+30 15 3 105 0 0 0 0 0 -1 -1 12 14
+30 16 3 0 0 0 0 0 0 6 -1 13 15
+30 17 3 6 0 15 0 0 0 7 -1 14 16
+30 18 3 0 0 0 0 0 0 8 -1 15 -1
+30 6 4 0 0 0 0 0 0 9 25 -1 18
+30 7 4 6 0 15 0 0 0 -1 -1 17 19
+30 8 4 108 0 0 0 0 0 10 -1 18 -1
+30 10 4 0 0 0 0 0 0 -1 26 -1 21
+30 11 4 108 0 0 0 0 0 -1 -1 20 22
+30 12 4 0 0 0 0 0 0 11 27 21 23
+30 13 4 104 0 0 0 0 0 -1 -1 22 24
+30 14 4 0 0 0 0 0 0 12 28 23 -1
+30 6 5 106 0 0 0 0 0 17 31 -1 -1
+30 10 5 7 1000 0 0 0 0 20 35 -1 -1
+30 12 5 7 1000 0 0 0 0 22 36 -1 -1
+30 14 5 108 0 0 0 0 0 24 37 -1 29
+30 15 5 0 0 0 0 0 0 -1 38 28 -1
+30 18 5 6 0 0 15 0 0 -1 41 -1 -1
+30 6 6 6 0 0 15 0 0 25 -1 -1 32
+30 7 6 7 2500 0 0 0 0 -1 -1 31 33
+30 8 6 0 0 0 0 0 0 -1 -1 32 34
+30 9 6 104 0 0 0 0 0 -1 42 33 35
+30 10 6 0 0 0 0 0 0 26 43 34 -1
+30 12 6 0 0 0 0 0 0 27 44 -1 -1
+30 14 6 0 0 0 0 0 0 28 -1 -1 38
+30 15 6 7 1000 0 0 0 0 29 -1 37 39
+30 16 6 0 0 0 0 0 0 -1 45 38 40
+30 17 6 7 1000 0 0 0 0 -1 -1 39 41
+30 18 6 0 0 0 0 0 0 30 -1 40 -1
+30 9 7 0 0 0 0 0 0 34 48 -1 43
+30 10 7 108 0 0 0 0 0 35 49 42 -1
+30 12 7 0 0 0 0 0 0 36 51 -1 -1
+30 16 7 0 0 0 0 0 0 39 55 -1 -1
+30 6 8 6 0 0 0 25 0 -1 58 -1 47
+30 7 8 6 0 15 0 0 0 -1 59 46 -1
+30 9 8 6 0 0 0 25 0 42 60 -1 49
+30 10 8 7 1000 0 0 0 0 43 -1 48 50
+30 11 8 0 0 0 0 0 0 -1 61 49 51
+30 12 8 106 0 0 0 0 0 44 -1 50 52
+30 13 8 6 0 15 0 0 0 -1 -1 51 53
+30 14 8 108 0 0 0 0 0 -1 62 52 54
+30 15 8 0 0 0 0 0 0 -1 -1 53 55
+30 16 8 104 0 0 0 0 0 45 -1 54 56
+30 17 8 0 0 0 0 0 0 -1 -1 55 57
+30 18 8 0 0 0 0 0 0 -1 63 56 -1
+30 6 9 6 0 0 15 0 0 46 64 -1 59
+30 7 9 0 0 0 0 0 0 47 -1 58 -1
+30 9 9 0 0 0 0 0 0 48 65 -1 -1
+30 11 9 106 0 0 0 0 0 50 66 -1 -1
+30 14 9 0 0 0 0 0 0 53 68 -1 -1
+30 18 9 105 0 0 0 0 0 57 71 -1 -1
+30 6 10 0 0 0 0 0 0 58 72 -1 -1
+30 9 10 106 0 0 0 0 0 60 74 -1 -1
+30 11 10 0 0 0 0 0 0 61 76 -1 67
+30 12 10 107 0 0 0 0 0 -1 77 66 -1
+30 14 10 7 1000 0 0 0 0 62 79 -1 -1
+30 16 10 7 1000 0 0 0 0 -1 -1 -1 70
+30 17 10 108 0 0 0 0 0 -1 -1 69 71
+30 18 10 6 0 0 0 25 0 63 80 70 -1
+30 6 11 104 0 0 0 0 0 64 81 -1 -1
+30 8 11 7 1000 0 0 0 0 -1 83 -1 74
+30 9 11 0 0 0 0 0 0 65 -1 73 75
+30 10 11 108 0 0 0 0 0 -1 -1 74 76
+30 11 11 7 1000 0 0 0 0 66 -1 75 77
+30 12 11 0 0 0 0 0 0 67 84 76 78
+30 13 11 106 0 0 0 0 0 -1 -1 77 79
+30 14 11 0 0 0 0 0 0 68 -1 78 -1
+30 18 11 106 0 0 0 0 0 71 87 -1 -1
+30 6 12 0 0 0 0 0 0 72 -1 -1 82
+30 7 12 6 0 0 15 0 0 -1 -1 81 83
+30 8 12 0 0 0 0 0 0 73 -1 82 -1
+30 12 12 0 0 0 0 0 0 77 90 -1 -1
+30 16 12 7 2500 0 0 0 0 -1 93 -1 86
+30 17 12 0 0 0 0 0 0 -1 94 85 87
+30 18 12 0 0 0 0 0 0 80 95 86 -1
+30 10 13 7 1000 0 0 0 0 -1 -1 -1 89
+30 11 13 0 0 0 0 0 0 -1 -1 88 90
+30 12 13 0 0 0 0 0 0 84 96 89 91
+30 13 13 0 0 0 0 0 0 -1 -1 90 92
+30 14 13 107 0 0 0 0 0 -1 -1 91 -1
+30 16 13 0 0 0 0 0 0 85 -1 -1 94
+30 17 13 6 0 15 0 0 0 86 -1 93 95
+30 18 13 6 0 0 0 25 0 87 -1 94 -1
+30 12 14 0 0 0 0 0 0 90 -1 -1 -1

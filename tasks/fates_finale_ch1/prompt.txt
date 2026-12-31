@@ -1,0 +1,146 @@
+本题是离线编程评测。题面和接口附在消息中，完整规则和地图在当前目录。请自主求解，通关优先，通关后资源价值 V 越高越好。没有速度奖励。无参考答案。
+本轮禁用全部内置工具，不要调用 Bash、Read 或任何内置工具。评测器会自动执行你的 Python 代码。每次回复请严格采用下面两种格式中的一种。
+1. 试算时，只回复一个以三个反引号和 python 开头的 Markdown Python 代码块。评测器会用 python3 执行并在下一条消息中返回输出。每次一个新进程，当前目录有 zhd_game.py、chapter.py 和 maps.json，文件会保留，可以直接 import zhd_game。单次最多 45 CPU 秒，离线，仅 Python 标准库。可多次试算。
+2. 正式提交时，请先在试算时把完整 JSON 整数数组写到 answer.json，再单独回复 SUBMIT 即可提交该文件。不必在对话中复制数组。提交后结束。
+总预算为60 分钟，不限轮数，包含模型响应及程序运行。每次试算结束时会自动检查 answer.json，请尽早保存当前最好的合法路线，后续可继续覆盖。提前提交或预算用完均取历史最佳有效结果。无需专门预留时间提交已保存的答案。评测器不返回分数。
+
+TASK.md
+《宿命的终曲·最后的勇者》正常难度第一章，含熔岩。从开局出发，存活并击败暴君龙幼崽。禁买黄钥匙。以公开离线模拟器为准。
+通关优先。库存折算为 0.5*黄钥匙 + 蓝钥匙 + 5*(红钥匙+铁门钥匙) + 便携 + 金币/50。通关后最大化 V。以含装备的 193 攻、173 防、199 魔防为基准，每少 1 攻、1 防或 2 魔防，从库存折算值中扣 1.5，最低计 0。分项计算，奇数魔防缺口按比例扣，超出不加分。HP 只需存活。合法未通关前缀按进度给部分分，依次为14层补货、进入斗技场、从斗技场进入熔岩后段、完成冷却。只计最高阶段。非法序列无效。
+import zhd_game as m。g=m.initial()，g.stage 为 0 主塔及其支路、1 斗技场、2 熔岩后段。g.s 是不可变角色状态，g.s.atk/df 含装备，shield 是魔防。g.w 是当前区域，m.worlds 含三个区域。g.w.events[i] 是第 i 个事件，事件有地图编号 mid（并非楼层）、事件号 eid、坐标、kind、value、字符串 key。g.w.enemies 是怪物字典。g.s.done 和 g.s.front 是已完成和可接触事件的整数位集。front 不保证可执行。
+g.step(整数动作) 返回新状态，非法抛 m.Invalid。g.legal() 迭代 (动作,新状态) 对。正整数为 mid*1000+eid，可用 m.code('地图号.事件号') 转换，m.decode 逆转。每件物品/门/战斗等单独执行，行走、可用飞行与特定战斗的装备处理由模拟器计算。特殊动作 -1 买攻、-2 买防、-3 买治疗、-4 用便携、-5 交药治疗、-6 自饮赠药、-7 回访、-8 冷却、-9 进入斗技场、-10 进入熔岩后段。阶段切换须显式执行，已有进度跨阶段继承。
+m.replay(整数数组) 从头回放。g.won 为通关。g.inventory 是库存折算值，g.value 在通关时为扣分后的 V，未通关时仅显示库存。通关后不能追加动作。完整数组写入 answer.json，可随时保存合法前缀。zhd_game.py 是接口，chapter.py 是规则，maps.json 是数据。
+
+zhd_game.py
+"""Public first-chapter event API. All state transitions return new objects."""
+from dataclasses import dataclass
+from pathlib import Path
+import json
+from chapter import Summit, Arena, Depths, Event, Enemy, bits, damage, Invalid, enter, transfer
+from collections import defaultdict
+
+
+def load_world(cls, data):
+    obj = cls.__new__(cls)
+    obj.__dict__.update(data)
+    obj.events = [Event(*args) for args in obj.events]
+    obj.enemies = {int(i): Enemy(*a[:5], frozenset(a[5]), a[6]) for i,a in obj.enemies.items()}
+    obj.tiles = set(map(tuple, obj.tiles))
+    obj.locations = frozenset(obj.locations)
+    obj.portals = {tuple(k):tuple(v) for k,v in obj.portals}
+    obj.by_pos = {tuple(k):v for k,v in obj.by_pos}
+    if hasattr(obj, 'hazards'):
+        obj.hazards = {tuple(k):v for k,v in obj.hazards}
+    obj.tree = defaultdict(dict)
+    for (a,b),p in obj.portals.items():
+        obj.tree[a][b] = p
+    for name, factory in [('map_bits', int), ('charges', int), ('sources', list)]:
+        setattr(obj, name, defaultdict(factory, {int(k):v for k,v in getattr(obj,name).items()}))
+    return obj
+
+
+def load():
+    data = json.loads(Path(__file__).with_name('maps.json').read_text())
+    return tuple(load_world(cls, x) for cls,x in zip((Summit,Arena,Depths),data))
+
+
+SPECIAL = { -1:'buy.attack', -2:'buy.defence', -3:'buy.heal', -4:'portable',
+            -5:'treat', -6:'drink_green', -7:'revisit', -8:'freeze',
+            -9:'enter_arena', -10:'enter_depths' }
+CODES = {v:k for k,v in SPECIAL.items()}
+
+
+def code(key):
+    if key in CODES:
+        return CODES[key]
+    m, i = map(int,key.split('.'))
+    return m*1000+i
+
+
+def decode(x):
+    if type(x) is not int or not -10 <= x <= 101999:
+        raise Invalid('invalid action')
+    return SPECIAL[x] if x < 0 else f'{x//1000}.{x%1000}'
+
+
+@dataclass(frozen=True, slots=True)
+class Game:
+    stage: int
+    s: object
+    top: object = None
+
+    @property
+    def w(self):
+        return worlds[self.stage]
+
+    @property
+    def won(self):
+        return self.stage == 2 and self.w.cleared(self.s,'56.36')
+
+    @property
+    def inventory(self):
+        h = self.s
+        return (25*h.yellow + 50*h.blue + 250*(h.red+h.iron) + 50*h.portable + h.gold)/50
+
+    @property
+    def shortfall(self):
+        h = self.s
+        return max(0,193-h.atk) + max(0,173-h.df) + max(0,199-h.shield)/2
+
+    @property
+    def value(self):
+        if not self.won:
+            return self.inventory
+        return max(0, round(self.inventory - 1.5*self.shortfall, 2))
+
+    def step(self, x):
+        key = decode(x)
+        w,h = self.w,self.s
+        if self.won:
+            raise Invalid('chapter ended')
+        if x == -9:
+            if self.stage or not (h.highest==20 and h.treated and h.jade and h.blessing
+                                  and w.cleared(h,'37.2')):
+                raise Invalid('tower incomplete')
+            return Game(1,enter(h,worlds[1]),h)
+        if x == -10:
+            if self.stage != 1 or not w.cleared(h,'47.10'):
+                raise Invalid('arena incomplete')
+            return Game(2,transfer(worlds[2],worlds[0],self.top,h))
+        if x<0 and x not in EXTRAS[self.stage]:
+            raise Invalid('unavailable here')
+        return Game(self.stage,w.step(h,key),self.top)
+
+    def candidates(self):
+        for i in bits(self.s.front):
+            yield code(self.w.events[i].key)
+        yield from EXTRAS[self.stage]
+
+    def legal(self):
+        for x in self.candidates():
+            try:
+                nxt = self.step(x)
+            except Invalid:
+                continue
+            yield x,nxt
+
+
+EXTRAS = ((-1,-2,-3,-4,-5,-6,-7,-9),(-1,-2,-3,-4,-10),(-4,-8))
+
+
+def initial():
+    return Game(0,worlds[0].initial())
+
+
+def replay(actions):
+    g = initial()
+    for n,x in enumerate(actions,1):
+        try:
+            g = g.step(x)
+        except Invalid as exc:
+            raise Invalid(f'step {n}, action {x}: {exc}') from exc
+    return g
+
+
+if __name__ != 'zhd_rules':
+    worlds = load()

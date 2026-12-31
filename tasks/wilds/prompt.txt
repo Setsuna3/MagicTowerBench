@@ -1,0 +1,276 @@
+本题是离线编程评测。所有题目数据已直接附在本消息中。请自主求解，通关优先，通关后剩余 HP 越高越好。没有速度奖励。无参考答案。
+本轮禁用全部内置工具，不要调用 Bash、Read 或任何内置工具。评测器会自动执行你的 Python 代码。每次回复请严格采用下面两种格式中的一种。
+1. 试算时，只回复一个以三个反引号和 python 开头的 Markdown Python 代码块。评测器会用 python3 执行并在下一条消息中返回输出。每次一个新进程，当前目录有 field.py、field_v2.py 和 field.json，文件会保留，可以直接 import field_v2。单次最多 45 CPU 秒，离线，仅 Python 标准库。可多次试算。
+2. 正式提交时，请先在试算时把完整 JSON 整数数组写到 answer.json，再单独回复 SUBMIT 即可提交该文件。不必在对话中复制数组。提交后结束。
+总预算为30 分钟，不限轮数，包含模型响应及程序运行。每次试算结束时会自动检查 answer.json，请尽早保存当前最好的合法路线，后续可继续覆盖。提前提交或预算用完均取历史最佳有效结果。无需专门预留时间提交已保存的答案。评测器不返回分数。
+
+TASK.md
+在《光明崎岖》野外及相连的侧图，打完 29 只怪物并收齐 46 颗宝石和 28 份补给。必须始终存活。全清后只比较剩余 HP，越高越好。提交 JSON 整数数组。
+使用 from field_v2 import Field, bits, encode 和 g=Field()。从 g.initial 开始，遍历 bits(s.front) 得到可接触事件编号 i。g.options(s,i) 逐项给出 (单个整数动作,新状态)。g.step(s,action) 执行一步，g.replay(actions) 重放，g.won(s) 判断全清。状态依次为 HP、攻、防、魔防、气息、已完成事件位掩码、可接触事件位掩码、秘术剩余战数、最近一次穿越的事件编号（未用为 -1）。
+空地可自由往返。g.events[i] 依次为地图、x、y、类型、参数、相邻事件列表。gem 参数为攻防魔防增量，bottle 为生命和气息增量，fight 为怪物编号。g.enemies[怪物编号] 依次为生命、攻、防、连击、属性编号列表、可否穿越。宝石及补给均手动拾取，动作即事件编号。
+战斗动作 encode(i,mode,skill)，领域 mode 为 0 到 5，分别消耗 0、5、7、8、9、10 气。秘术 skill 为 0 维持、1 风障（15 气）、2 大地（17 气）、3 取消、4 镜花水月（4 气）。新秘术覆盖旧秘术。风障和大地均含本次持续 4 战，s.buff 分别为正和负。正常战斗结束回 1 气，上限 50。镜花水月不限使用次数，可反复穿同一只存活且可达的怪，每次都要支付气息，清掉原秘术，承受非负战损的五分之一并再损失最多 2 气，暂时穿到怪物所在格，离开后该格仍被怪物阻挡，必须回来补杀。战斗自动选取较低损的装备组合。具体结算以模拟器为准。
+使用 field_v2.py 中的 Field，它继承 field.py 并覆盖单次穿越限制与回放长度。提交最多 129 步（初始 50 气，补给和战斗总共最多再得 57 气，每次穿越至少消耗 4 气）。
+
+field.py
+"""Standalone, fixed-rule Wilds simulator. HP uses the game's compressed units."""
+
+from functools import lru_cache
+import json
+from pathlib import Path
+from typing import NamedTuple
+
+COST = (0, 5, 7, 8, 9, 10)
+FEES = (0, 15, 17, 0, 4)
+
+
+class State(NamedTuple):
+    hp: int
+    a: int
+    d: int
+    m: int
+    qi: int
+    done: int
+    front: int
+    buff: int  # remaining fights: wind positive, earth negative
+    crossed: int  # event id, -1 if unused
+
+
+def bits(mask):
+    while mask:
+        b = mask & -mask
+        yield b.bit_length() - 1
+        mask -= b
+
+
+def encode(i, mode=0, skill=0):
+    if not (0 <= i < 103 and 0 <= mode < 6 and 0 <= skill <= 4):
+        raise ValueError("encoding")
+    return i + 128 * (mode + 6 * skill)
+
+
+class Field:
+    def __init__(self, path=None):
+        data = json.loads(
+            Path(path or Path(__file__).with_name("field.json")).read_text()
+        )
+        self.events = data["events"]
+        self.enemies = {int(k): v for k, v in data["enemies"].items()}
+        self.edges = [sum(1 << i for i in row[-1]) for row in self.events]
+        self.full = (1 << len(self.events)) - 1
+        i = data["start"]
+        self.initial = State(*data["initial"], 0, self.edges[i] | (1 << i), 0, -1)
+
+    def won(self, s):
+        return s.done == self.full
+
+    @lru_cache(maxsize=32768)
+    def _front(self, done, i):
+        # The crossed tile is still occupied. After stepping away, a return
+        # path may use only cleared cells and free corridors.
+        seen = self.edges[i]
+        pending = seen & done
+        while pending:
+            b = pending & -pending
+            pending ^= b
+            added = self.edges[b.bit_length() - 1] & ~seen
+            seen |= added
+            pending |= added & done
+        return seen & ~done
+
+    @lru_cache(maxsize=65536)
+    def _damage(self, enemy, a, d, m, drain, mode, buff):
+        life, ea, ed, hits, traits, _ = self.enemies[enemy]
+        magic = 1800
+        times = 0.5 if mode == 5 else 1.0
+        ratio = 1.1 if mode == 1 else 1.0
+        initial = 0
+        if mode == 1:
+            initial = a // 10 + life // 25
+            a = a * 21 // 20
+        elif mode == 2:
+            m = m * 23 // 20
+        elif mode == 4:
+            a = a * 9 // 10 + min(a // 10, int(ea * 0.08))
+            d = d * 9 // 10 + min(d // 10, int(ed * 0.08))
+            magic += max(0, (ea - ed) // 10)
+        elif mode == 5:
+            a = a * 3 // 2
+            d = d * 7 // 10
+        if buff < 0:
+            a, d, m = int(a * 1.05), int(d * 1.05), int(m * 1.05)
+        if mode == 3:
+            a += int(ea * 0.05)
+            initial = int(ed * 0.7)
+        magical = d * 0.7 if 7 in traits else 0
+        if 70 in traits:
+            d = min(a, d, m)
+
+        def loss(off):
+            attack = max(0, a - (ed if off else ed - ed // 20))
+            abyss = int((attack + magic) * times * ratio) if 69 in traits else 0
+            per = int(magic * times + attack * times * ratio)
+            rounds = max(
+                0,
+                (life - drain + abyss // 10 - initial - 1) // per
+                + int(5 in traits)
+                - 2 * (mode == 3),
+            )
+            extra = (rounds + 3) // 4 if 57 in traits else 0
+            rounds += extra
+            heal = m * 3 * (rounds + 1) // (200 if mode == 5 else 100)
+            base = (
+                int(max(0, ea - ea // 20 + abyss // 10 - d + magical) * hits * rounds)
+                - m
+                + abyss
+            )
+            light = attack * times * ratio * extra
+            if 57 in traits and mode in (1, 5):
+                b = max(0.0, base + light)
+                if buff > 0:
+                    b = b * 4 / 5
+                if not off:
+                    b = b * 19 / 20
+                return int(b - heal)
+            b = max(0, base + int(light))
+            if mode == 3:
+                b -= b // 10
+            if buff > 0:
+                b = b * 4 // 5
+            if not off:
+                b = b * 19 // 20
+            b -= heal
+            if mode == 2:
+                b = b * 19 // 20 - drain
+            if 74 in traits:
+                b = max(b, -((life - drain + 1) // 2))
+            return b
+
+        return min(loss(False), loss(True))
+
+    def damage(self, s, i, mode=0, buff=None):
+        enemy = self.events[i][4]
+        drain = min(s.hp // 4, self.enemies[enemy][0] // 10) if mode == 2 else 0
+        buff = s.buff if buff is None else buff
+        return self._damage(enemy, s.a, s.d, s.m, drain, mode, (buff > 0) - (buff < 0))
+
+    def step(self, s, action):
+        if type(action) is not int or not 0 <= action < 128 * 30:
+            raise ValueError("invalid action")
+        i = action % 128
+        if not s.front >> i & 1:
+            raise ValueError(f"unreachable event {i}")
+        skill, mode = divmod(action // 128, 6)
+        hp, a, d, m, q, done, front, buff, crossed = s
+        kind, v = self.events[i][3:5]
+        if kind != "fight" and action >= 128:
+            raise ValueError("item with skill")
+        if kind == "gem":
+            a += v[0]
+            d += v[1]
+            m += v[2]
+        elif kind == "bottle":
+            hp += v[0]
+            q = min(50, q + v[1])
+        else:
+            fee = COST[mode] + FEES[skill]
+            if fee > q:
+                raise ValueError("not enough qi")
+            q -= fee
+            if skill:
+                buff = (0, 4, -4, 0, 0)[skill]
+            loss = self.damage(s, i, mode, buff)
+            if skill == 4:
+                if crossed != -1 or not self.enemies[v][-1]:
+                    raise ValueError("cannot cross")
+                crossed = i
+                hp -= max(0, loss // 5)
+                q = max(0, q - 2)
+            else:
+                hp -= loss
+                q = min(50, q + 1)
+                buff -= (buff > 0) - (buff < 0)
+            if hp <= 0:
+                raise ValueError("dead")
+        if skill != 4:
+            done |= 1 << i
+        if crossed == -1:
+            front = (front | self.edges[i]) & ~done
+        else:
+            front = self._front(done, i)
+        return State(hp, a, d, m, q, done, front, buff, crossed)
+
+    def options(self, s, i):
+        if not (0 <= i < len(self.events) and s.front >> i & 1):
+            return
+        if self.events[i][3] != "fight":
+            yield i, self.step(s, i)
+            return
+        for skill in range(5):
+            if skill == 3 and not s.buff:
+                continue
+            if skill == 4 and (
+                s.crossed != -1 or not self.enemies[self.events[i][4]][-1]
+            ):
+                continue
+            for mode in range(6):
+                if COST[mode] + FEES[skill] > s.qi:
+                    break
+                action = encode(i, mode, skill)
+                try:
+                    t = self.step(s, action)
+                except ValueError:
+                    continue
+                yield action, t
+
+    def replay(self, moves):
+        if type(moves) is not list or len(moves) > 104:
+            raise ValueError("expected an action array of length at most 104")
+        s = self.initial
+        for n, action in enumerate(moves, 1):
+            try:
+                s = self.step(s, action)
+            except ValueError as e:
+                raise ValueError(f"step {n}: {e}") from e
+        return s
+
+field_v2.py
+"""Wilds v2. Import Field from this module to enable repeated mirror crossings."""
+
+from field import Field as BaseField, bits, encode
+
+
+class Field(BaseField):
+    def step(self, s, action):
+        # Keep the existing front. A new mirror replaces the previous landing
+        # and can only target an enemy still reachable from the current side.
+        if type(action) is int and action // (128 * 6) == 4:
+            s = s._replace(crossed=-1)
+        return super().step(s, action)
+
+    def options(self, s, i):
+        yield from super().options(s, i)
+        if (
+            s.crossed < 0
+            or not 0 <= i < len(self.events)
+            or self.events[i][3] != "fight"
+        ):
+            return
+        for mode in range(6):
+            a = encode(i, mode, 4)
+            try:
+                yield a, self.step(s, a)
+            except ValueError:
+                continue
+
+    def replay(self, moves):
+        # Every successful mirror costs >=4. The complete route earns at most
+        # 28 qi from bottles and 29 from fights on top of the initial 50.
+        if type(moves) is not list or len(moves) > 103 + (50 + 28 + 29) // 4:
+            raise ValueError("invalid action list")
+        s = self.initial
+        for a in moves:
+            s = self.step(s, a)
+        return s
+
+field.json
+{"initial":[21963545,71928,72563,56686,50],"start":79,"events":[[302,6,1,"bottle",[1200000,1],[1,9]],[302,7,1,"fight",601,[0,2]],[302,8,1,"bottle",[1200000,1],[1,2,16]],[302,10,1,"gem",[0,0,2200],[10]],[302,12,1,"fight",606,[4,11,92,97,98]],[302,15,1,"fight",605,[5,6,12]],[302,16,1,"bottle",[1200000,1],[5,7,13]],[302,17,1,"fight",600,[6,8]],[302,18,1,"bottle",[2000000,1],[7,14]],[302,6,2,"gem",[0,1500,0],[0,15]],[302,10,2,"gem",[1500,0,0],[3,10,17,22]],[302,12,2,"gem",[0,0,18000],[4,18]],[302,14,2,"gem",[0,0,2200],[5,12,19]],[302,16,2,"gem",[0,1500,0],[6]],[302,18,2,"gem",[0,0,2200],[8,20]],[302,6,3,"gem",[0,1500,0],[9,21]],[302,8,3,"bottle",[1200000,1],[2,16,17]],[302,9,3,"fight",600,[10,16,17,22]],[302,12,3,"bottle",[0,10],[11,23]],[302,14,3,"gem",[1500,0,0],[12,24]],[302,18,3,"fight",601,[14,20,26,34]],[302,6,4,"bottle",[1200000,1],[15,27]],[302,10,4,"fight",603,[10,17,22,29,30]],[302,12,4,"fight",598,[18,31]],[302,14,4,"bottle",[1200000,1],[19,33]],[302,16,4,"gem",[1500,0,0],[25,26,39]],[302,17,4,"fight",603,[20,25,26,34]],[302,6,5,"fight",605,[21,35]],[302,8,5,"bottle",[1200000,1],[29,36]],[302,9,5,"gem",[0,1500,0],[22,28,29,30]],[302,11,5,"fight",604,[22,29,30,31]],[302,12,5,"bottle",[400000,0],[23,30,32,37]],[302,13,5,"fight",600,[31,33]],[302,14,5,"bottle",[1200000,1],[24,32,33,38,43]],[302,18,5,"gem",[1500,0,0],[20,26,34,44]],[302,6,6,"bottle",[400000,0],[27,40]],[302,8,6,"gem",[0,0,2200],[28,41]],[302,12,6,"gem",[0,0,2200],[31,37,48]],[302,15,6,"fight",604,[33,38,39,43]],[302,16,6,"gem",[0,1500,0],[25,38,39]],[302,6,7,"gem",[1500,0,0],[35,45]],[302,8,7,"bottle",[400000,0],[36,46]],[302,10,7,"gem",[1500,0,0],[47]],[302,14,7,"fight",605,[33,38,43,49,55]],[302,18,7,"gem",[1500,0,0],[34,44,51,56]],[302,6,8,"gem",[1500,0,0],[40,52]],[302,8,8,"gem",[0,0,2200],[41,46,53,54]],[302,10,8,"bottle",[1200000,1],[42,47,54,57]],[302,12,8,"gem",[0,1500,0],[37,48,58]],[302,15,8,"gem",[0,1500,0],[43,49,50,55]],[302,16,8,"bottle",[1200000,1],[49,51]],[302,17,8,"fight",604,[44,50,51,56]],[302,6,9,"bottle",[400000,0],[45,53]],[302,7,9,"fight",600,[46,52,53,54]],[302,9,9,"fight",603,[46,47,53,54,57]],[302,14,9,"fight",603,[43,49,55,59]],[302,18,9,"fight",600,[44,51,56,62]],[302,10,10,"fight",605,[47,54,57,64,72]],[302,12,10,"fight",604,[48,58,65,74]],[302,14,10,"gem",[0,1500,0],[55,60,66]],[302,15,10,"gem",[1500,0,0],[59,60,61,66,67]],[302,16,10,"gem",[0,0,2200],[60,67]],[302,18,10,"gem",[0,0,2200],[56,69]],[302,7,11,"bottle",[2000000,1],[63,70]],[302,9,11,"gem",[0,0,2200],[57,64,71,72]],[302,13,11,"fight",605,[58,65,66,74]],[302,14,11,"bottle",[400000,0],[59,60,65,66,67]],[302,16,11,"bottle",[1200000,1],[60,61,66,67,68]],[302,17,11,"fight",601,[67,69]],[302,18,11,"bottle",[2000000,1],[62,68]],[302,6,12,"fight",601,[63,70,75]],[302,9,12,"bottle",[1200000,1],[64,72,77]],[302,10,12,"fight",600,[57,64,71,72,73]],[302,11,12,"bottle",[400000,0],[72,74,78]],[302,12,12,"bottle",[2000000,1],[58,65,73,74,79]],[302,6,13,"bottle",[2000000,1],[70,75,76]],[302,8,13,"fight",604,[75,76,77]],[302,9,13,"gem",[1500,0,0],[71,76]],[302,11,13,"bottle",[400000,0],[73,79]],[302,12,13,"bottle",[400000,0],[74,78,79,80]],[302,13,13,"fight",601,[79,81]],[302,14,13,"bottle",[400000,0],[80,82]],[302,15,13,"gem",[1500,0,0],[81,83]],[302,16,13,"fight",604,[82,84]],[302,17,13,"bottle",[1200000,1],[83,85]],[302,18,13,"gem",[0,1500,0],[84]],[303,8,8,"gem",[1500,0,0],[87]],[303,9,8,"gem",[0,0,2200],[86,88]],[303,10,8,"gem",[1500,0,0],[87,88,89,92]],[303,14,8,"gem",[0,1500,0],[88,89,90,92]],[303,15,8,"gem",[0,0,2200],[89,91]],[303,16,8,"gem",[0,1500,0],[90]],[303,12,10,"fight",606,[4,88,89,92,97,98]],[303,6,13,"gem",[1500,0,0],[94]],[303,7,13,"gem",[0,0,2200],[93,95]],[303,8,13,"gem",[1500,0,0],[94,96]],[303,9,13,"gem",[0,0,2200],[95,97]],[303,10,13,"gem",[1500,0,0],[4,92,96,97,98]],[303,14,13,"gem",[0,1500,0],[4,92,97,98,99]],[303,15,13,"gem",[0,0,2200],[98,100]],[303,16,13,"gem",[0,1500,0],[99,101]],[303,17,13,"gem",[0,0,2200],[100,102]],[303,18,13,"gem",[0,1500,0],[101,102]]],"enemies":{"601":[1440000,75000,35000,1,[7,57],true],"606":[6600000,125000,60000,1,[5],false],"605":[1150000,105000,70000,1,[70],true],"600":[800000,90000,60000,1,[7],true],"603":[900000,110000,55000,3,[8],true],"598":[2500000,130000,50000,1,[69],false],"604":[2000000,90000,80000,1,[74],true]}}

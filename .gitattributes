@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.zip binary
+*.csv -text
+# The frozen Steel Plains map and its embedded prompt preserve the same row endings.
+tasks/steel_plains/prompt.txt whitespace=-blank-at-eol
+tasks/steel_plains/public/stage3_model.txt whitespace=-blank-at-eol

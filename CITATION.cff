@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use MagicTowerBench, please cite this software."
+type: software
+title: MagicTowerBench
+authors:
+  - name: Setsuna3
+version: "1.0"
+repository-code: "https://github.com/Setsuna3/MagicTowerBench"
+license: MIT

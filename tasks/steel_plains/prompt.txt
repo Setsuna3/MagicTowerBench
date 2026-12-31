@@ -1,0 +1,178 @@
+本题是离线编程评测。所有题目数据已直接附在本消息中。请自主求解，通关优先，通关后剩余 HP 越高越好。没有速度奖励。无参考答案。
+本轮禁用全部内置工具，不要调用 Bash、Read 或任何内置工具。评测器会自动执行你的 Python 代码。每次回复请严格采用下面两种格式中的一种。
+1. 试算时，只回复一个以三个反引号和 python 开头的 Markdown Python 代码块。评测器会用 python3 执行并在下一条消息中返回输出。每次一个新进程，当前目录有 grass.py 和 stage3_model.txt，文件会保留，可以直接 import grass。单次最多 45 CPU 秒，离线，仅 Python 标准库。可多次试算。
+2. 正式提交时，只回复一个 JSON 整数数组，不要带解释或代码围栏。提交后结束。
+总预算为30 分钟，不限轮数，包含模型响应及程序运行。每次试算结束时会自动检查 answer.json，请尽早保存当前最好的合法路线，后续可继续覆盖。提前提交或预算用完均取历史最佳有效结果。无需专门预留时间提交已保存的答案。评测器不返回分数。
+
+TASK.md
+在《光明崎岖》钢铁草原收齐所有属性宝石并击败 Boss，合法通关后只比较最终剩余 HP，越高越好。无需杀光普通怪。击杀数、剩余物资、行动步数和耗时均不单独计分。只提交 JSON 整数数组，每个数字是一个要打的敌人编号，从 0 开始。不可重复，最后必须是 11 号 Boss。
+可用 echo '[]' | python grass.py stage3_model.txt 查看起点。将 [] 换成你的动作序列可试走。costs 为合法目标和战损。也可导入 grass.Grass('stage3_model.txt')，调用 initial、legal(s)、step(s,i)、won(s)。
+战胜一个敌人会自动收取它连接的新房间资源。rooms 和 killed 为已访问房间和已杀敌人的位掩码。游戏对象的 rooms 每项依次是攻、防、魔防、血，adj[i] 是敌人 i 连接的房间位掩码。战斗规则见 grass.py。
+
+grass.py
+"""Public simulator for 光明崎岖 stage3_model.txt, only for this fixed level."""
+
+import json
+import sys
+from typing import NamedTuple
+
+
+class State(NamedTuple):
+    hp: int
+    atk: int
+    defense: int
+    mdef: int
+    rooms: int
+    killed: int
+
+
+class Grass:
+    def __init__(self, path):
+        with open(path) as f:
+            rows = iter([list(map(int, line.split())) for line in f if line.strip()])
+        n, m, start, _, self.boss = next(rows)
+        hp, a, d, md, xp, rank = next(rows)
+        ranks = [next(rows) for _ in range(next(rows)[0])]
+        self.rooms = [next(rows)[:4] for _ in range(n)]
+        self.enemies = [next(rows) for _ in range(m)]
+        assert (n, m, start, self.boss) == (23, 26, 12, 11)
+        # Only the boss gives XP. It must die last, before any promotion.
+        assert all(
+            e[4] == 0 and not e[9] for i, e in enumerate(self.enemies) if i != self.boss
+        )
+        assert xp < ranks[rank][0] and all(
+            e[-1] == 0 and e[11] + 13 == len(e) for e in self.enemies
+        )
+        self.promotion = ranks[rank][1:]
+        assert (
+            ranks[rank][0]
+            <= xp + self.enemies[self.boss][4]
+            < sum(r[0] for r in ranks[rank:])
+        )
+        self.adj = [sum(1 << j for j in e[12:-1]) for e in self.enemies]
+        self.gems = sum(1 << i for i, r in enumerate(self.rooms) if any(r[:3]))
+        self.initial = self.absorb(State(hp, a, d, md, 0, 0), 1 << start)
+
+    def absorb(self, s, rooms):
+        hp, a, d, md, seen, kills = s
+        new = rooms & ~seen
+        while new:
+            bit = new & -new
+            da, dd, dm, dh = self.rooms[bit.bit_length() - 1]
+            hp, a, d, md = hp + dh, a + da, d + dd, md + dm
+            new -= bit
+        return State(hp, a, d, md, seen | rooms, kills)
+
+    def legal(self, s):
+        if self.won(s):
+            return {}
+        costs = {}
+        for i, e in enumerate(self.enemies):
+            if s.killed & (1 << i) or not s.rooms & self.adj[i]:
+                continue
+            if i == self.boss and s.rooms & self.gems != self.gems:
+                continue
+            _, hp, atk, defense, _, first, magic, multi, solid, vamp = e[:10]
+            hit = s.atk - defense
+            if hit <= 0:
+                continue
+            turns = (hp - 1) // (1 if solid else hit) + first
+            dmg = turns * multi * (atk if magic else max(0, atk - s.defense))
+            loss = max(0, dmg + (int(s.hp * 0.34) if vamp else 0) - s.mdef)
+            if loss < s.hp:
+                costs[i] = loss
+        return costs
+
+    def step(self, s, i):
+        costs = self.legal(s)
+        if type(i) is not int or i not in costs:
+            raise ValueError(f"illegal enemy {i}")
+        t = s._replace(hp=s.hp - costs[i], killed=s.killed | (1 << i))
+        if i == self.boss:
+            a, d, m = self.promotion
+            return t._replace(atk=t.atk + a, defense=t.defense + d, mdef=t.mdef + m)
+        return self.absorb(t, self.adj[i])
+
+    def won(self, s):
+        return bool(s.killed & (1 << self.boss))
+
+    def replay(self, moves):
+        if type(moves) is not list or len(moves) > len(self.enemies):
+            raise ValueError("expected a list of up to 26 enemy IDs")
+        s = self.initial
+        for n, i in enumerate(moves, 1):
+            try:
+                s = self.step(s, i)
+            except ValueError as e:
+                raise ValueError(f"step {n}: {e}") from e
+        return s
+
+
+if __name__ == "__main__":
+    g = Grass(sys.argv[1])
+    try:
+        s = g.replay(json.load(sys.stdin))
+        print(json.dumps(dict(won=g.won(s), state=s._asdict(), costs=g.legal(s))))
+    except ValueError as e:
+        print(json.dumps(dict(won=False, error=str(e))))
+        sys.exit(1)
+
+stage3_model.txt
+23 26 12 -1 11
+26 50 45 70 54 4
+6
+20 1 1 5
+40 2 2 5
+75 4 4 10
+150 7 7 20
+400 20 20 20
+600 15 15 25
+3 0 0 120 0 0 0 0 1 0
+0 0 0 240 0 0 0 0 3 0 1 4
+3 3 0 120 0 0 0 0 3 1 2 3
+3 0 6 0 0 0 0 0 1 5
+0 0 0 300 0 0 0 0 4 1 2 6 7
+0 3 0 120 0 0 0 0 4 3 5 9 10
+0 3 6 0 0 0 0 0 2 8 11
+0 0 6 300 0 0 0 0 2 4 8
+0 0 0 750 0 0 0 0 1 6
+0 0 0 1170 0 0 0 0 5 7 9 13 14 15
+0 0 0 990 0 0 0 0 3 11 12 17
+0 0 0 0 0 0 0 0 2 12 13
+0 0 0 1170 0 0 0 0 3 10 14 16
+3 0 0 300 0 0 0 0 2 11 21
+3 3 0 750 0 0 0 0 2 18 19
+0 0 0 420 0 0 0 0 3 15 18 20
+3 0 0 300 0 0 0 0 1 16
+0 0 0 300 0 0 0 0 2 17 19
+3 0 0 420 0 0 0 0 1 22
+0 0 0 120 0 0 0 0 3 20 24 25
+0 3 0 1050 0 0 0 0 2 21 23
+0 0 0 300 0 0 0 0 2 23 24
+0 0 0 870 0 0 0 0 2 22 25
+3 480 86 14 0 0 0 1 0 0 0 2 0 1 0 
+3 420 97 25 0 0 0 1 0 0 0 3 1 2 4 0 
+3 20 72 0 0 0 0 1 1 0 0 2 2 4 0 
+3 480 86 14 0 0 0 1 0 0 0 2 2 5 0 
+3 88 90 55 0 0 0 1 0 0 0 2 1 7 0 
+3 20 72 0 0 0 0 1 1 0 0 2 3 5 0 
+3 480 86 14 0 0 0 1 0 0 0 2 4 8 0 
+3 227 105 32 0 1 0 1 0 0 0 2 4 9 0 
+3 227 105 32 0 1 0 1 0 0 0 2 6 7 0 
+3 480 86 14 0 0 0 1 0 0 0 2 5 9 0 
+3 480 86 14 0 0 0 1 0 0 0 2 5 12 0 
+4 666 124 55 400 1 0 1 0 1 0 3 6 10 13 0 
+3 20 72 0 0 0 0 1 1 0 0 2 10 11 0 
+3 420 97 25 0 0 0 1 0 0 0 2 9 11 0 
+3 20 72 0 0 0 0 1 1 0 0 2 9 12 0 
+3 420 97 25 0 0 0 1 0 0 0 2 9 15 0 
+3 88 90 55 0 0 0 1 0 0 0 2 12 16 0 
+3 88 90 55 0 0 0 1 0 0 0 2 10 17 0 
+3 88 90 55 0 0 0 1 0 0 0 2 14 15 0 
+3 227 105 32 0 1 0 1 0 0 0 2 14 17 0 
+3 227 105 32 0 1 0 1 0 0 0 2 15 19 0 
+3 227 105 32 0 1 0 1 0 0 0 2 13 20 0 
+3 88 90 55 0 0 0 1 0 0 0 2 18 22 0 
+3 420 97 25 0 0 0 1 0 0 0 2 20 21 0 
+3 88 90 55 0 0 0 1 0 0 0 2 19 21 0 
+3 20 72 0 0 0 0 1 1 0 0 2 19 22 0 

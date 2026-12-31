@@ -1,0 +1,47 @@
+本题是离线编程评测。本题共 100 个房间，完整地图存放在当前目录的 map.json，使用 json.load(open('map.json')) 读取。请自主求解，通关优先，通关后剩余 HP 越高越好。没有速度奖励。无参考答案。
+本轮禁用全部内置工具，不要调用 Bash、Read 或任何内置工具。评测器会自动执行你的 Python 代码。每次回复请严格采用下面两种格式中的一种。
+1. 试算时，只回复一个以三个反引号和 python 开头的 Markdown Python 代码块。评测器会用 python3 执行并在下一条消息中返回输出。每次一个新进程，当前目录有 tree_game.py 和 map.json，文件会保留，可以直接 import tree_game。单次最多 45 CPU 秒，离线，仅 Python 标准库。可多次试算。
+2. 正式提交时，请先在试算时把完整 JSON 整数数组写到 answer.json，再单独回复 SUBMIT 即可提交该文件。不必在对话中复制数组。提交后结束。
+总预算为30 分钟，不限轮数，包含模型响应及程序运行。每次试算结束时会自动检查 answer.json，请尽早保存当前最好的合法路线，后续可继续覆盖。提前提交或预算用完均取历史最佳有效结果。无需专门预留时间提交已保存的答案。评测器不返回分数。
+
+TASK.md
+蓝宝石树（合成地图）
+从入口出发，清空全部房间。必须存活，只比较最终剩余 HP，越高越好。可以免费返回任意已经打通的房间。提交一个 JSON 整数数组，按战斗顺序列出每个房间的编号，每个编号恰好出现一次。
+map.json 的 rooms 数组从 0 编号。每行依次为上级房间编号、怪物生命和房内蓝宝石数量。上级为 -1 表示从入口可直达，否则必须先清掉上级。击败怪物后立即拿到本房间所有宝石，每颗永久增加 1 防御。勇士先攻，攻击 1，初始防御及魔防均为 0。所有怪物防御 0，攻击见 enemy_atk，无特殊能力。勇士初始血量为 hero_hp。
+本地运行 python3 tree_game.py < answer.json 检查一条路线。也可用 tree_game.replay(data, order) 试走前缀。
+
+tree_game.py
+"""Public simulator. Read a JSON list of room IDs from standard input."""
+
+import json
+import sys
+from pathlib import Path
+
+
+def replay(game, order):
+    rooms = game["rooms"]
+    if type(order) is not list or len(order) > len(rooms):
+        raise ValueError("expected a list of room IDs")
+    done = set()
+    defense = 0
+    hp = game["hero_hp"]
+    for step, i in enumerate(order, 1):
+        if type(i) is not int or not 0 <= i < len(rooms) or i in done:
+            raise ValueError(f"invalid room at step {step}")
+        parent, health, gems = rooms[i]
+        if parent != -1 and parent not in done:
+            raise ValueError(f"locked room at step {step}")
+        hp -= (health - 1) * max(0, game["enemy_atk"] - defense)
+        if hp <= 0:
+            raise ValueError(f"dead at step {step}")
+        defense += gems
+        done.add(i)
+    return dict(won=len(done) == len(rooms), hp=hp, defense=defense)
+
+
+if __name__ == "__main__":
+    data = json.loads(Path(__file__).with_name("map.json").read_text())
+    try:
+        print(json.dumps(replay(data, json.load(sys.stdin))))
+    except ValueError as e:
+        print(json.dumps(dict(won=False, error=str(e))))

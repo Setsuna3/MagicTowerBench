@@ -1,0 +1,70 @@
+{
+  "zh-CN": {
+    "page": "zh.html",
+    "switch": "English",
+    "title": "模型榜单",
+    "view": "榜单列",
+    "overall": "整体表现",
+    "categories": "分项得分",
+    "ranking": "魔塔模型排名",
+    "close": "关闭",
+    "details": "模型逐题成绩",
+    "model": "模型",
+    "task": "题目",
+    "points": "得分",
+    "result": "结算结果",
+    "first": "首通用时",
+    "best": "最佳用时",
+    "bestHint": "从开局到首次取得本场最佳结果的用时",
+    "labels": {
+      "uncleared": "未通关",
+      "inventory": "折算库存",
+      "partial": "部分分",
+      "zone": "北京时间",
+      "unit": "分",
+      "columns": ["总分", "通关题数", "满分题数"],
+      "compact": ["总分", "通关", "满分", "基础", "综合", "战略"]
+    }
+  },
+  "en": {
+    "page": "index.html",
+    "switch": "中文",
+    "title": "Leaderboard",
+    "view": "Leaderboard view",
+    "overall": "Overall",
+    "categories": "By category",
+    "ranking": "MagicTowerBench rankings",
+    "close": "Close",
+    "details": "Scores by task",
+    "model": "Model",
+    "task": "Task",
+    "points": "Score",
+    "result": "Result",
+    "first": "First clear",
+    "best": "Time to best",
+    "bestHint": "Elapsed time when the best result was first achieved",
+    "labels": {
+      "uncleared": "Not cleared",
+      "inventory": "Adjusted inventory",
+      "partial": "Partial credit",
+      "zone": "UTC+8",
+      "unit": "pts",
+      "columns": ["Total", "Clears", "Perfect"],
+      "compact": ["Total", "Clears", "Perfect", "Basics", "Opt.", "Strat."]
+    },
+    "groups": ["Fundamentals", "Optimization", "Long-term Strategy"],
+    "tasks": {
+      "steel_plains": "Steel Plains",
+      "sapphire_tree": "Sapphire Tree",
+      "white_star_emperor": "White Star Emperor Battle",
+      "spike_tower": "Spike Tower",
+      "cabin": "Witch Clan Territory · Cabin (Part I)",
+      "wilds": "The Wilds",
+      "illusion_tower_1": "Tower of Illusions I",
+      "haunted_mansion": "Haunted Mansion",
+      "mystic_stone_realm_2": "Mystic Stone Realm II",
+      "magic_tower_50f": "Magic Tower 50F (Normal Ending)",
+      "fates_finale_ch1": "Fate’s Finale (Chapter 1)"
+    }
+  }
+}

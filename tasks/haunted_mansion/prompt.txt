@@ -1,0 +1,388 @@
+本题是离线编程评测。题面与模拟器源码附在本消息中。完整地图文件 mansion.json 已放在当前目录，Mansion() 自动加载。请自主求解，通关优先，通关后剩余 HP 越高越好。没有速度奖励。无参考答案。
+本轮禁用全部内置工具，不要调用 Bash、Read 或任何内置工具。评测器会自动执行你的 Python 代码。每次回复请严格采用下面两种格式中的一种。
+1. 试算时，只回复一个以三个反引号和 python 开头的 Markdown Python 代码块。评测器会用 python3 执行并在下一条消息中返回输出。每次一个新进程，当前目录有 mansion.py、rounds38.py 和 mansion.json，文件会保留，可以直接 import mansion。单次最多 45 CPU 秒，离线，仅 Python 标准库。可多次试算。
+2. 正式提交时，请先在试算时把完整 JSON 整数数组写到 answer.json，再单独回复 SUBMIT 即可提交该文件。不必在对话中复制数组。提交后结束。
+总预算为30 分钟，不限轮数，包含模型响应及程序运行。每次试算结束时会自动检查 answer.json，请尽早保存当前最好的合法路线，后续可继续覆盖。提前提交或预算用完均取历史最佳有效结果。无需专门预留时间提交已保存的答案。评测器不返回分数。
+
+TASK.md
+在《光明崎岖》鬼魂之宅邸，从 M304 入口一直打到 M312。目标是始终存活，全清全部非门事件（包括所有怪、属性宝石、补给、钥匙和剧情，门可留）。全清后只比较剩余 HP，越高越好。提交扁平的 JSON 整数数组。所有数值和动作以本题模拟器为准。
+使用 from mansion import Mansion,bits,encode 和 g=Mansion()。s=g.initial 为初态。g.options(s) 枚举全部合法的 (整数动作, 新状态)，g.step(s,action) 试走一步，g.replay(actions) 重放，g.won(s) 判定全清。s.hp,a,d,m,qi,exp,rank 是生命、攻击、防御、魔防、气息、经验、阶级。s.done 和 g.required 分别是已处理、必需事件的位掩码。37 阶达到 35990000 经验会自动进阶。
+地图行动时 s.enemy 为 0。bits(s.front) 遍历可接触事件 i（门还需钥匙），g.options(s,i) 枚举对它的动作。g.events[i] 依次是地图号、横纵坐标、类型、参数、相邻事件编号列表。空地可自由往返。所有道具手动拾取。gem 参数为攻防魔防增量，bottle 为 HP 和气息增量，door 与 key 参数为颜色 1 黄 3 红，开门用一把同色钥匙，库存为 s.yellow 和 s.red。除战斗外动作即编号 i。
+fight 和 clone 参数为怪物编号，g.enemies[编号] 依次为生命、攻击、防御、经验、连击、特殊属性。战斗动作 encode(i,mode,skill)，领域 mode 0 到 5 消耗 0、5、7、8、9、10 气。秘术 skill 0 维持、1 风障耗 15、2 大地耗 17、3 取消。新秘术覆盖旧秘术，持续含本次在内 4 战，s.buff 为剩余战数（风正、大地负）。自动选择低损装备。g.damage(s,i,mode,buff) 只算战损，负数为回血，不检查可达、气息或存活。常规战后回 1 气，上限 50。
+arena 触发封场，清空秘术，自动拿场内四瓶血，进入回合战。此时 s.enemy>0，s.front=0。用 g.options(s) 枚举回合动作。动作等于领域编号 0 到 3，若防守加 4，否则攻击，另加 8 乘以本回合开始用掉的补给份数。s.stores 初始四份，每份回 10 气。先判够气，后结算攻击回 1、防守回 5，再扣领域费用。守护者每 8 回合循环反击，召唤的火焰自动清除。战胜后自动拿完剩余场内补给，解除封锁，恢复地图行动。gate、seal、ghost 为通行或剧情事件。
+jail 强制转移到 M310 并清空气息与秘术，之后 s.jailed 为真，常规战后改回 3 气。转移落在物品上需先离开该格。M309 的 swap 需要已经入狱，触发后单向前往 clear 和 up，再到 M312，无法返回。四个 clone 都被击败时立即结束。
+
+mansion.py
+"""Nine-map Mansion. All HP values use compressed game units."""
+
+import json
+from pathlib import Path
+from functools import lru_cache
+from typing import NamedTuple
+from rounds38 import strike
+
+COST = (0, 5, 7, 8, 9, 10)
+FEES = (0, 15, 17, 0)
+
+
+class State(NamedTuple):
+    hp: int
+    a: int
+    d: int
+    m: int
+    qi: int
+    exp: int
+    rank: int
+    done: int
+    front: int
+    yellow: int = 0
+    red: int = 0
+    buff: int = 0
+    jailed: bool = False
+    enemy: int = 0
+    stores: int = 0
+    turn: int = 0
+
+
+def bits(mask):
+    while mask:
+        b = mask & -mask
+        yield b.bit_length() - 1
+        mask -= b
+
+
+def encode(i, mode=0, skill=0):
+    if not (0 <= i < 512 and 0 <= mode < 6 and 0 <= skill < 4):
+        raise ValueError("encoding")
+    return i + 512 * (mode + 6 * skill)
+
+
+@lru_cache(maxsize=131072)
+def _damage(foe, a, d, m, magic, mode, buff, drain):
+    life, ea, ed, xp, hits, traits = foe
+    times = 0.5 if mode == 5 else 1.0
+    ratio = 1.1 if mode == 1 else 1.0
+    purge = m if 73 in traits else 0
+    if 30 in traits:
+        m //= 2
+    initial = 0
+    if mode == 1:
+        initial = a // 10 + life // 25
+        a = a * 21 // 20
+    elif mode == 2:
+        m = m * 23 // 20
+    elif mode == 4:
+        a = a * 9 // 10 + min(a // 10, int(ea * 0.08))
+        d = d * 9 // 10 + min(d // 10, int(ed * 0.08))
+        magic += max(0, (ea - ed) // 10)
+    elif mode == 5:
+        a = a * 3 // 2
+        d = d * 7 // 10
+    if buff < 0:
+        a, d, m = int(a * 1.05), int(d * 1.05), int(m * 1.05)
+    if mode == 3 and 66 not in traits:
+        a += int(ea * 0.05)
+        initial = int(ed * 0.7)
+    bonus = 2 if 53 in traits and mode else 0
+    magical = d * 0.7 if 7 in traits else 0
+    first = 5 if 61 in traits else 3 if 27 in traits else 0
+
+    def loss(off):
+        armor = ed - (0 if off else ed // 20) + bonus * (ed // 10)
+        attack = max(0, a - armor)
+        abyss = int((attack + magic) * times * ratio) if 69 in traits else 0
+        per = int(magic * times + attack * times * ratio)
+        r = max(
+            0,
+            (life - drain + abyss // 10 - initial - 1) // per + first - 2 * (mode == 3),
+        )
+        if 56 in traits:
+            mirror = int((ea + ed) / ((magic + attack) * times * ratio) + 0.99999999)
+            if mirror >= 10:
+                return 10**12
+            r = (r - 1) * 9 // (10 - mirror) + 1
+        heal = m * 3 * (r + 1) // (200 if mode == 5 else 100)
+        b = max(
+            0,
+            int(
+                max(0, ea - ea // 20 + bonus * (ea // 10) + abyss // 10 - d + magical)
+                * hits
+                * r
+            )
+            + purge
+            - m
+            + abyss,
+        )
+        if mode == 3:
+            b -= b // 10
+        if 59 in traits:
+            b = b * (ea + ed) // (max(a, armor) + d)
+        if buff > 0:
+            b = b * 4 // 5
+        if not off:
+            b = b * 19 // 20
+        b -= heal
+        if mode == 2:
+            b = b * 19 // 20 - drain
+        if 66 in traits:
+            b = max(b, drain - life)
+        if 74 in traits:
+            b = max(b, -((life - drain + 1) // 2))
+        return b
+
+    return min(loss(False), loss(True))
+
+
+class Mansion:
+    def __init__(self, path=None):
+        data = json.loads(
+            Path(path or Path(__file__).with_name("mansion.json")).read_text()
+        )
+        self.events = data["events"]
+        self.enemies = {
+            int(k): (*v[:-1], tuple(v[-1])) for k, v in data["enemies"].items()
+        }
+        self.edges = [sum(1 << j for j in row[-1]) for row in self.events]
+
+        def mask(kind):
+            return sum(1 << i for i, e in enumerate(self.events) if e[3] == kind)
+
+        self.arena = next(bits(mask("arena")))
+        self.jail = mask("jail")
+        self.landing = self.edges[next(bits(self.jail))]
+        self.required = ((1 << len(self.events)) - 1) ^ mask("door")
+        self.clones = mask("clone")
+        self.seals = mask("seal")
+        self.swap = mask("swap")
+        self.trigger = 1 << data["clone_trigger"]
+        self.initial = State(*data["initial"], 0, sum(1 << i for i in data["start"]))
+
+    def won(self, s):
+        return not s.enemy and s.done & self.required == self.required
+
+    def _reach(self, done, i):
+        # Reconnect previously cleared rooms, never traverse the jail trigger again.
+        seen = self.edges[i]
+        active = done & ~self.jail
+        pending = seen & active
+        while pending:
+            b = pending & -pending
+            pending ^= b
+            added = self.edges[b.bit_length() - 1] & ~seen
+            seen |= added
+            pending |= added & active
+        return seen & ~done
+
+    def damage(self, s, i, mode=0, buff=None):
+        foe = self.enemies[self.events[i][4]]
+        drain = min(s.hp // 4, foe[0] // 10) if mode == 2 else 0
+        b = s.buff if buff is None else buff
+        return _damage(
+            foe,
+            s.a,
+            s.d,
+            s.m,
+            1800 if s.rank == 37 else 4000,
+            mode,
+            (b > 0) - (b < 0),
+            drain,
+        )
+
+    def step(self, s, action):
+        if type(action) is not int or action < 0 or self.won(s):
+            raise ValueError("invalid action")
+        hp, a, d, m, q, xp, rank, done, front, y, r, b, jail, enemy, stores, turn = s
+        if enemy:
+            use, cmd = divmod(action, 8)
+            if use > stores:
+                raise ValueError("insufficient refills")
+            hp, enemy, q, stores, turn = strike(
+                (hp, enemy, min(50, q + 10 * use), stores - use, turn),
+                cmd,
+                a,
+                d,
+                m,
+                1800 if rank == 37 else 4000,
+            )
+            if enemy > 0:
+                return s._replace(hp=hp, qi=q, enemy=enemy, stores=stores, turn=turn)
+            q = min(50, q + 10 * stores)
+            i = self.arena
+            xp += self.events[i][4][-1]
+            kind = "arena"
+        else:
+            i = action % 512
+            skill, mode = divmod(action // 512, 6)
+            if not front >> i & 1 or skill > 3:
+                raise ValueError(f"unreachable event or invalid code {i}")
+            kind, v = self.events[i][3:5]
+            if kind in ("fight", "clone"):
+                fee = FEES[skill] + COST[mode]
+                if fee > q:
+                    raise ValueError("insufficient qi")
+                if skill:
+                    b = (0, 4, -4, 0)[skill]
+                hp -= self.damage(s, i, mode, b)
+                if hp <= 0:
+                    raise ValueError("dead")
+                b -= (b > 0) - (b < 0)
+                xp += self.enemies[v][3]
+                q = min(50, q - fee + (3 if jail else 1))
+            elif action != i:
+                raise ValueError("skill outside combat")
+            elif kind == "bottle":
+                hp += v[0]
+                q = min(50, q + v[1])
+            elif kind == "gem":
+                a += v[0]
+                d += v[1]
+                m += v[2]
+            elif kind in ("door", "key"):
+                n = 1 if kind == "key" else -1
+                if v == 1:
+                    y += n
+                else:
+                    r += n
+                if min(y, r) < 0:
+                    raise ValueError("missing key")
+            elif kind == "arena":
+                return s._replace(
+                    hp=hp + v[0],
+                    qi=min(50, q + v[1]),
+                    enemy=10000000,
+                    stores=v[2],
+                    front=0,
+                    buff=0,
+                )
+            elif kind == "jail":
+                q = b = 0
+                jail = True
+        if rank == 37 and xp >= 35990000:
+            rank = 38
+            xp -= 35990000
+            a += 2072
+            d += 2037
+            m += 2014
+        if jail and front == self.landing and kind != "jail":
+            front = 0  # teleport lands on a blocked bottle, step off to just one side
+        done |= 1 << i
+        if kind in ("jail", "swap", "up"):
+            front = self.edges[i] & ~done
+        elif kind == "arena" or (kind == "door" and self.events[i][4] == 3):
+            front = self._reach(done, i)
+        else:
+            front = (front | self.edges[i]) & ~done
+        if not jail:
+            front &= ~self.swap
+        if not done >> self.arena & 1:
+            front &= ~self.seals
+        if not done & self.trigger:
+            front &= ~self.clones
+        if done & self.clones == self.clones:
+            y = r = front = 0
+        return State(hp, a, d, m, q, xp, rank, done, front, y, r, b, jail)
+
+    def options(self, s, i=None):
+        if s.enemy:
+            if i is not None:
+                return
+            actions = range(8 * (s.stores + 1))
+        elif i is None:
+            for j in bits(s.front):
+                yield from self.options(s, j)
+            return
+        elif not 0 <= i < len(self.events) or not s.front >> i & 1:
+            return
+        elif self.events[i][3] in ("fight", "clone"):
+            actions = (
+                encode(i, m, k)
+                for k in range(4)
+                if k != 3 or s.buff
+                for m in range(6)
+                if COST[m] + FEES[k] <= s.qi
+            )
+        else:
+            actions = [i]
+        for action in actions:
+            try:
+                t = self.step(s, action)
+            except ValueError:
+                continue
+            yield action, t
+
+    def replay(self, moves):
+        if type(moves) is not list:
+            raise ValueError("expected JSON array")
+        s = self.initial
+        for n, action in enumerate(moves, 1):
+            try:
+                s = self.step(s, action)
+            except ValueError as exc:
+                raise ValueError(f"step {n}: {exc}") from exc
+        return s
+
+rounds38.py
+from typing import NamedTuple
+
+FEE = (0, 5, 7, 8)
+FLAMES = (4, 0, 3, 0, 2, 0, 1, 4)
+
+
+class State(NamedTuple):
+    hp: int
+    enemy: int
+    qi: int
+    stores: int
+    turn: int
+
+
+def strike(s, action, A, D, M, MAGIC):
+    """Resolve one round with the actual entrance stats."""
+    hp, enemy, q, stores, turn = s
+    if action & 8:
+        if not stores:
+            raise ValueError("no more refills")
+        q = min(50, q + 10)
+        stores -= 1
+    mode = action % 4
+    defend = bool(action & 4)
+    if q < FEE[mode]:
+        raise ValueError("insufficient qi")
+    q = min(50, q + (5 if defend else 1)) - FEE[mode]
+    x = A - 57000 + MAGIC
+    if not defend:
+        dealt = [
+            x * 5,
+            (A // 10 + enemy // 25) // 10
+            + 5 * int((A * 21 // 20 - 57000 + MAGIC) * 1.1),
+            x * 5 + enemy // 100,
+            4200 + (x + 11250) * 7,
+        ][mode]
+        enemy -= dealt
+    if enemy > 0:
+        k = turn % 8
+        defense = D
+        res = M * 23 // 20 if mode == 2 else M
+        mul = (1.0, 1.0, 0.95, 0.9)[mode] * 0.95
+        if defend:
+            defense = defense * 11 // 10
+            res = res * 11 // 10
+            mul *= 0.7
+        magicdef = (1 - 0.7) * defense
+        hit = [
+            225000 - magicdef - res,
+            (495000 - defense - res) * 2,
+            337500 - magicdef - res,
+            ((225000 - defense) * 3 - res) * (1 if mode else 2),
+            450000 - magicdef - res,
+            (292500 - defense) * 2 - res,
+            675000 - magicdef - res,
+            300000 if mode else 100000,
+        ][k]
+        rounds = (200000 - 1) // (A - 38000 + MAGIC)
+        flame = (152000 - D) * rounds * 19 // 20 - M * 3 * (rounds + 1) // 100
+        hp -= max(0, int(hit * mul)) + flame * FLAMES[k]
+        q = min(50, q + FLAMES[k])
+        if hp <= 0:
+            raise ValueError("dead")
+    return State(hp, enemy, q, stores, turn + 1)
